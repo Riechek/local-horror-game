@@ -125,6 +125,10 @@ function drawMinimap(m) {
     for (const gate of S.gates) { if ((gate.floor || 1) !== fl) continue; mctx.fillStyle = gate.open ? '#2ed573' : S.gatesPowered ? '#ffa502' : '#64748b'; mctx.fillRect(gate.x * sx, gate.y * sy, Math.max(2, gate.w * sx), Math.max(2, gate.h * sy)); }
     for (const g of S.generators) { if ((g.floor || 1) !== fl) continue; mctx.fillStyle = g.fixed ? '#2ed573' : '#ffa502'; mctx.beginPath(); mctx.arc(g.x * sx + 2, g.y * sy + 2, 3, 0, Math.PI * 2); mctx.fill(); }
     if (watch) for (const id in S.players) { const p = S.players[id]; if (p.offline || (p.floor || 1) !== fl) continue; mctx.fillStyle = p.color; mctx.beginPath(); mctx.arc(p.x * sx, p.y * sy, 2.5, 0, Math.PI * 2); mctx.fill(); }
+    if (S.camping && S.camping.active && m.role === 'student') {
+        const man = S.players[S.camping.maniacId];
+        if (man && (man.floor || 1) === fl) { mctx.fillStyle = '#ff4757'; mctx.beginPath(); mctx.arc(man.x * sx, man.y * sy, 3.5, 0, Math.PI * 2); mctx.fill(); }
+    }
     mctx.strokeStyle = 'rgba(255,255,255,0.25)'; mctx.lineWidth = 1;
     mctx.strokeRect(S.camera.x * sx, S.camera.y * sy, S.VIEW_W * sx, S.VIEW_H * sy);
     mctx.fillStyle = m.color; mctx.beginPath(); mctx.arc(m.x * sx, m.y * sy, 4, 0, Math.PI * 2); mctx.fill();
@@ -184,6 +188,7 @@ function drawCharacter(p, isMe, m, myFloor) {
     else if (hooked) badge = '🪝';
     else if (dying) badge = '💀';
     else if (p.healthState === 'injured') badge = '🩸';
+    if (p.isBot) badge = '🤖' + badge;
     if (badge) { ctx.font = '15px Arial'; ctx.textAlign = 'center'; ctx.fillText(badge, 0, -34); }
     ctx.font = 'bold 12px "Courier New", monospace'; ctx.textAlign = 'center';
     const label = `${p.name}${S.deanVisionActive && (p.floor || 1) !== myFloor ? ` [${p.floor || 1} эт.]` : ''}`;
@@ -197,6 +202,12 @@ function drawCharacter(p, isMe, m, myFloor) {
         ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(-24, 20, 48, 6);
         ctx.fillStyle = '#ff4757'; ctx.fillRect(-23, 21, 46 * pct, 4);
         if (p.unhookProgress > 0) { ctx.fillStyle = '#2ed573'; ctx.fillRect(-23, 28, 46 * (p.unhookProgress / 100), 4); }
+        if (isMe) {
+            ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(-24, 34, 48, 6);
+            ctx.fillStyle = '#f1c40f'; ctx.fillRect(-23, 35, 46 * ((p.selfUnhookProgress || 0) / 100), 4);
+            ctx.fillStyle = '#f1c40f'; ctx.font = 'bold 11px "Courier New", monospace';
+            ctx.fillText(`E: сняться (${p.selfAttempts || 0}/3, шанс 25%)`, 0, 52);
+        }
     } else if (p.recoverProgress > 0) {
         ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(-24, 20, 48, 6);
         ctx.fillStyle = '#2ed573'; ctx.fillRect(-23, 21, 46 * (p.recoverProgress / 100), 4);
@@ -251,6 +262,24 @@ function drawSkillCheck() {
     ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(nx, Y - 6); ctx.lineTo(nx, Y + H + 6); ctx.stroke();
     ctx.fillStyle = '#f8fafc'; ctx.beginPath(); ctx.arc(nx, Y - 8, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+}
+
+function drawCamperAura(m, myFloor, shX, shY) {
+    if (!S.camping || !S.camping.active || !m || m.role !== 'student') return;
+    const man = S.players[S.camping.maniacId];
+    if (!man || (man.floor || 1) !== myFloor) return;
+    ctx.save(); ctx.translate(-S.camera.x + shX, -S.camera.y + shY);
+    const pulse = 26 + Math.sin(Date.now() / 110) * 6;
+    const glow = ctx.createRadialGradient(man.x, man.y, 4, man.x, man.y, pulse + 18);
+    glow.addColorStop(0, 'rgba(255,71,87,0.95)'); glow.addColorStop(0.5, 'rgba(255,165,2,0.5)'); glow.addColorStop(1, 'rgba(255,71,87,0)');
+    ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(man.x, man.y, pulse + 18, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(man.x, man.y, 16, 0, Math.PI * 2); ctx.stroke();
+    const label = '⚠️ КЕМПИТ КРЮК!';
+    ctx.font = 'bold 13px "Courier New", monospace'; ctx.textAlign = 'center';
+    const tw = ctx.measureText(label).width;
+    ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(man.x - tw / 2 - 5, man.y - 36, tw + 10, 17);
+    ctx.fillStyle = '#ff6b81'; ctx.fillText(label, man.x, man.y - 23);
     ctx.restore();
 }
 
@@ -389,6 +418,7 @@ function frame() {
     }
     ctx.restore();
     if (m && S.gameState === 'playing' && !S.adminWallhack && !watch) drawFog(m, floorWalls);
+    drawCamperAura(m, myFloor, shX, shY);
     if (S.deanVisionActive && m && S.gameState === 'playing') {
         ctx.save(); ctx.translate(-S.camera.x + shX, -S.camera.y + shY);
         for (const id in S.players) {
@@ -436,12 +466,17 @@ function frame() {
             ctx.fillText(`ЗРИТЕЛЬ: SPACE/ЛКМ — следить | C/ПКМ или WASD — полёт | 1-${maxFloor()} — этаж`, 15, S.VIEW_H - 16);
             if (S.spectateName) { ctx.fillStyle = '#f1c40f'; ctx.font = 'bold 14px "Courier New", monospace'; ctx.fillText(`👁️ Слежка: ${S.spectateName}`, 15, S.VIEW_H - 42); }
         } else if (m && m.role === 'maniac') ctx.fillText('ЛКМ — удар | E — поднять / крюк / шкаф | F — способность', 15, S.VIEW_H - 16);
+        else if (m && m.healthState === 'hooked') ctx.fillText('🪝 E (зажать) — попытка сняться с крюка (шанс 25%, 3 попытки)', 15, S.VIEW_H - 16);
         else if (S.gatesPowered) ctx.fillText('🚪 ВОРОТА ЗАПИТАНЫ! Добеги до ворот (1 этаж) и удержи E, затем беги внутрь!', 15, S.VIEW_H - 16);
         else ctx.fillText('WASD — бег | E (зажать) — чинить / спасать | Q — шкаф | SPACE — skill check | Enter — чат', 15, S.VIEW_H - 16);
         const fixed = S.generators.filter(g => g.fixed).length;
         ctx.fillStyle = fixed === S.generators.length ? '#2ed573' : '#f1c40f';
         ctx.font = 'bold 16px "Courier New", monospace';
         ctx.fillText(`⚡ ГЕНЕРАТОРЫ: ${fixed} / ${S.generators.length}`, 15, S.VIEW_H - (watch && S.spectateName ? 66 : 42));
+        if (S.camping && S.camping.active && m && m.role === 'student') {
+            ctx.fillStyle = '#ff4757'; ctx.font = 'bold 15px "Courier New", monospace';
+            ctx.fillText('⚠️ МАНЬЯК КЕМПИТ КРЮК — его аура видна!', 15, S.VIEW_H - (watch && S.spectateName ? 88 : 64));
+        }
         if (m && m.role === 'maniac') {
             ctx.textAlign = 'right';
             if (m.abilityCooldown > 0) { ctx.fillStyle = '#ff4757'; ctx.font = 'bold 15px "Courier New", monospace'; ctx.fillText(`⏳ СПОСОБНОСТЬ [F]: ${Math.ceil(m.abilityCooldown / 1000)}с`, S.VIEW_W - 15, S.VIEW_H - 16); }
@@ -455,7 +490,7 @@ function frame() {
     }
     if (m && m.hiding) { ctx.fillStyle = '#2ed573'; ctx.font = 'bold 18px "Courier New", monospace'; ctx.textAlign = 'center'; ctx.fillText('🙈 ТЫ В ШКАФЧИКЕ (НАЖМИ Q ЧТОБЫ ВЫЙТИ)', S.VIEW_W / 2, 75); }
     if (S.deanVisionActive) { ctx.fillStyle = 'rgba(255,71,87,0.25)'; ctx.fillRect(0, 0, S.VIEW_W, 48); ctx.fillStyle = '#fff'; ctx.font = 'bold 18px "Courier New", monospace'; ctx.textAlign = 'center'; ctx.fillText(`👁️ РЕНТГЕН ДЕКАНА: ${Math.ceil(S.deanVisionTimer / 1000)}с`, S.VIEW_W / 2, 32); }
-    if (S.gameState === 'playing' && m && m.role === 'student') drawSkillCheck();
+    if (S.gameState === 'playing' && m && m.role === 'student' && m.healthState !== 'hooked') drawSkillCheck();
     if (S.flashT > 0) { ctx.fillStyle = `rgba(255,195,18,${Math.min(1, S.flashT / 35)})`; ctx.font = 'bold 20px "Courier New", monospace'; ctx.textAlign = 'center'; ctx.fillText(S.flashMsg, S.VIEW_W / 2, 110); S.flashT--; }
     requestAnimationFrame(frame);
 }

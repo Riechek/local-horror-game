@@ -1,21 +1,40 @@
 import { S, me, flash } from './state.js';
 import { el } from './dom.js';
-import { MAPS_META, CHAT_LIFETIME } from './config.js';
+import { MAPS_META, CHAT_LIFETIME, VERSION } from './config.js';
+
+let versionBadge = null;
+let botBar = null;
 
 export function init() {
     el.joinBtn.addEventListener('click', join);
     el.nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
     el.startBtn.addEventListener('click', () => S.socket.emit('startGame'));
 
+    versionBadge = document.createElement('div');
+    versionBadge.id = 'versionBadge';
+    versionBadge.style.cssText = 'position:fixed; bottom:8px; left:15px; z-index:11; font:bold 11px "Courier New",monospace; color:#64748b; background:rgba(10,14,23,0.7); padding:3px 8px; border-radius:5px; border:1px solid rgba(148,163,184,0.2); pointer-events:none;';
+    document.body.appendChild(versionBadge);
+    updateVersionBadge();
+
+    botBar = document.createElement('div');
+    botBar.style.cssText = 'display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin:10px 0;';
+    el.lobby.insertBefore(botBar, el.playerList);
+
     window.setRole = (t, r) => S.socket.emit('assignRole', { targetId: t, role: r });
     window.setManiacClass = (t, c) => S.socket.emit('setManiacClass', { targetId: t, maniacClass: c });
     window.setStudentClass = c => S.socket.emit('setStudentClass', { studentClass: c });
     window.transferHost = t => { if (confirm('Передать права хоста этому игроку?')) S.socket.emit('transferHost', t); };
     window.kickPlayer = t => { if (confirm('Кикнуть этого игрока из комнаты?')) S.socket.emit('kickPlayer', t); };
+    window.removeBot = id => S.socket.emit('removeBot', id);
+    window.addBot = role => S.socket.emit('addBot', { role });
     window.toggleAdminPanel = toggleAdminPanel;
     window.submitAdminPass = () => S.socket.emit('adminAuth', el.adminPassInput.value);
     window.adminCmd = (a, t = null, v = null) => { S.socket.emit('adminAction', { action: a, targetId: t, value: v }); setTimeout(renderAdminPlayers, 150); };
     window.toggleWallhack = () => { S.adminWallhack = !S.adminWallhack; flash(S.adminWallhack ? '👁️ Валлхак ВКЛ' : '🌑 Валлхак ВЫКЛ'); };
+}
+
+export function updateVersionBadge() {
+    if (versionBadge) versionBadge.textContent = `🐾 v${S.version || VERSION} · local-horror`;
 }
 
 function join() {
@@ -45,6 +64,14 @@ function roleLabel(r) { return r === 'maniac' ? '🐺 МАНЬЯК' : r === 'fur
 export function updateLobby() {
     el.playerList.innerHTML = '';
     const iAmHost = S.myId === S.hostId;
+    if (botBar) {
+        botBar.innerHTML = '';
+        if (iAmHost) {
+            const b1 = document.createElement('button'); b1.textContent = '🤖 + Бот-студент'; b1.onclick = () => window.addBot('student');
+            const b2 = document.createElement('button'); b2.textContent = '🤖 + Бот-маньяк'; b2.style.background = '#7f1d1d'; b2.onclick = () => window.addBot('maniac');
+            botBar.append(b1, b2);
+        }
+    }
     for (const id in S.players) {
         const p = S.players[id];
         const row = document.createElement('div');
@@ -62,10 +89,14 @@ export function updateLobby() {
             html += '</div>';
         }
         if (iAmHost) {
-            html += `<button class="blue" onclick="setRole('${id}','maniac')">🐺 Маньяк</button> <button onclick="setRole('${id}','student')">🎒 Студент</button> <button style="background:#64748b;" onclick="setRole('${id}','spectator')">👁️ Зритель</button>`;
-            if (!isMe) {
-                html += ` <button style="background:#d97706;" onclick="transferHost('${id}')">👑 Хост</button>`;
-                html += ` <button style="background:#b91c1c;" onclick="kickPlayer('${id}')">🚫 Кик</button>`;
+            if (p.isBot) {
+                html += `<button style="background:#b91c1c;" onclick="removeBot('${id}')">🗑 Убрать бота</button>`;
+            } else {
+                html += `<button class="blue" onclick="setRole('${id}','maniac')">🐺 Маньяк</button> <button onclick="setRole('${id}','student')">🎒 Студент</button> <button style="background:#64748b;" onclick="setRole('${id}','spectator')">👁️ Зритель</button>`;
+                if (!isMe) {
+                    html += ` <button style="background:#d97706;" onclick="transferHost('${id}')">👑 Хост</button>`;
+                    html += ` <button style="background:#b91c1c;" onclick="kickPlayer('${id}')">🚫 Кик</button>`;
+                }
             }
         }
         html += '</div>';
@@ -73,7 +104,7 @@ export function updateLobby() {
         el.playerList.appendChild(row);
     }
     el.startBtn.style.display = iAmHost ? 'inline-block' : 'none';
-    el.hostHint.innerText = !S.hostId ? 'Нет хоста' : iAmHost ? 'Ты хост — настрой роли и жми Старт' : 'Ждём хоста...';
+    el.hostHint.innerText = !S.hostId ? 'Нет хоста' : iAmHost ? 'Ты хост — настрой роли, добавь ботов и жми Старт' : 'Ждём хоста...';
     updateMapSelect();
 }
 
@@ -135,7 +166,7 @@ export function buildScoreboardHTML(sb) {
     const head = `<tr style="color:#94a3b8; font-size:11px; text-transform:uppercase;">
         <th style="text-align:left; padding:4px 8px;">Игрок</th><th style="padding:4px 6px;">Роль</th>
         <th style="padding:4px 6px;">Гены</th><th style="padding:4px 6px;">Леч</th><th style="padding:4px 6px;">Снят</th>
-        <th style="padding:4px 6px;">Побег</th><th style="padding:4px 6px;">Крюки</th>
+        <th style="padding:4px 6px;">Сам-снят</th><th style="padding:4px 6px;">Побег</th><th style="padding:4px 6px;">Крюки</th>
         <th style="padding:4px 6px;" title="Сколько раз маньяк повалил студента">Повалено</th>
         <th style="padding:4px 6px;">QTE 🎯/💥</th><th style="padding:4px 6px;">Очки</th></tr>`;
     const body = sb.rows.map(r => {
@@ -145,12 +176,13 @@ export function buildScoreboardHTML(sb) {
             <td style="text-align:left; padding:5px 8px; color:${r.color}; font-weight:bold;">${mvp ? '👑 ' : ''}${escapeHtml(r.name)}</td>
             <td style="padding:5px 6px; font-size:11px;">${roleLabel(r.role)}</td>
             <td style="padding:5px 6px;">${s.gens || 0}</td><td style="padding:5px 6px;">${s.heals || 0}</td>
-            <td style="padding:5px 6px;">${s.unhooks || 0}</td><td style="padding:5px 6px;">${s.escapes || 0}</td>
-            <td style="padding:5px 6px;">${s.hooks || 0}</td><td style="padding:5px 6px;">${s.downs || 0}</td>
+            <td style="padding:5px 6px;">${s.unhooks || 0}</td><td style="padding:5px 6px;">${s.selfUnhooks || 0}</td>
+            <td style="padding:5px 6px;">${s.escapes || 0}</td><td style="padding:5px 6px;">${s.hooks || 0}</td>
+            <td style="padding:5px 6px;">${s.downs || 0}</td>
             <td style="padding:5px 6px;">${s.skillGreat || 0}/${s.skillMiss || 0}</td>
             <td style="padding:5px 6px; color:#f1c40f; font-weight:bold;">${r.score}</td></tr>`;
     }).join('');
-    return `<div style="margin-top:20px; max-width:760px; width:92%; overflow-x:auto;">
+    return `<div style="margin-top:20px; max-width:820px; width:94%; overflow-x:auto;">
         <div style="color:#f1c40f; font-size:14px; letter-spacing:2px; margin-bottom:6px;">📊 ИТОГИ РАУНДА ${sb.mvp ? `· MVP: ${escapeHtml(sb.mvp)}` : ''}</div>
         <table style="width:100%; border-collapse:collapse; background:rgba(10,14,23,0.85); border:1px solid rgba(148,163,184,0.25); border-radius:8px; font-size:13px; text-align:center;">${head}${body}</table>
     </div>`;

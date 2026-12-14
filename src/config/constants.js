@@ -1,4 +1,5 @@
 module.exports = {
+    VERSION: '1.0.1',
     PLAYER_R: 13,
     ATTACK_RANGE: 68,
     REPAIR_RANGE: 75,
@@ -20,5 +21,11 @@ module.exports = {
     SKILL_GOOD_BONUS: 2,
     SKILL_MISS_PENALTY: 8,
     GATE_RANGE: 90,
-    GATE_RATE: 0.6
+    GATE_RATE: 0.6,
+    SELF_UNHOOK_RATE: 1.6,
+    SELF_UNHOOK_CHANCE: 0.25,
+    SELF_UNHOOK_MAX: 3,
+    SELF_UNHOOK_FAIL_PENALTY: 6000,
+    CAMP_RADIUS: 180,
+    BOT_MAX_PLAYERS: 8
 };

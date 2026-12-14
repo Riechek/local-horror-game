@@ -9,12 +9,13 @@ export function init() {
     s.on('connect', () => { S.myId = s.id; if (S.joinedName) s.emit('joinGame', S.joinedName); });
 
     s.on('init', d => {
+        S.version = d.version || S.version;
         S.map = d.map; S.MAP_W = d.map.w; S.MAP_H = d.map.h;
         S.generators = d.map.generators; S.lockers = d.map.lockers; S.hooks = d.map.hooks || [];
-        S.gates = d.gates || d.map.gates || []; S.gatesPowered = !!d.gatesPowered;
+        S.gates = d.gates || d.map.gates || []; S.gatesPowered = !!d.gatesPowered; S.camping = d.camping || { active: false };
         S.players = d.players; S.gameState = d.gameState; S.hostId = d.hostId;
         S.maniacClasses = d.maniacClasses; S.studentClasses = d.studentClasses; S.currentMapKey = d.map.key;
-        ui.updateRole();
+        ui.updateRole(); ui.updateVersionBadge();
         if (S.gameState === 'lobby') ui.showLobby(); else document.getElementById('lobby').style.display = 'none';
     });
 
@@ -22,7 +23,7 @@ export function init() {
     s.on('playerDisconnected', id => { delete S.players[id]; ui.updateLobby(); });
     s.on('state', d => {
         S.players = d.players; S.generators = d.generators; S.hooks = d.hooks || []; S.traps = d.traps || [];
-        S.gates = d.gates || S.gates; S.gatesPowered = !!d.gatesPowered;
+        S.gates = d.gates || S.gates; S.gatesPowered = !!d.gatesPowered; S.camping = d.camping || { active: false };
     });
     s.on('lobbyUpdate', d => { S.players = d.players; S.hostId = d.hostId; S.currentMapKey = d.mapKey; ui.updateLobby(); });
     s.on('mapChanged', d => {
@@ -31,6 +32,9 @@ export function init() {
         S.gates = d.map.gates || []; S.gatesPowered = false;
         S.currentMapKey = d.mapKey; ui.updateLobby();
     });
+
+    s.on('botAdded', d => { flash(`🤖 Добавлен ${d.name}`); ui.updateLobby(); });
+    s.on('botRemoved', () => ui.updateLobby());
 
     s.on('playerHide', d => { if (S.players[d.id]) S.players[d.id].hiding = true; });
     s.on('playerUnhide', d => { if (S.players[d.id]) S.players[d.id].hiding = false; });
@@ -44,7 +48,11 @@ export function init() {
     s.on('floorChanged', d => flash(`🪜 Переход на ${d.floor}-й этаж`));
     s.on('spectateFocus', d => { S.spectateName = d.name; flash(`👁️ Слежка за: ${d.name}`); });
     s.on('spectateFree', () => { S.spectateName = ''; flash('🕊️ Свободный полёт (WASD)'); });
-    s.on('spectateInfo', () => { S.spectateName = ''; flash('👁️ Ты зритель: SPACE — следить, C/WASD — полёт, 1/2 — этаж'); });
+    s.on('spectateInfo', () => { S.spectateName = ''; flash('👁️ Ты зритель: SPACE — следить, C/WASD — полёт, 1-5 — этаж'); });
+
+    s.on('playerSelfUnhooked', d => { flash(`🪝 ${d.name} САМ снялся с крюка (попытка ${d.attempts})!`); if (window.SFX) window.SFX.chime([600, 900, 1200], 70, 0.3); });
+    s.on('selfUnhookFail', d => { flash(`❌ Попытка сняться провалена (${d.attempts}/3) — таймер крюка ускорен`); S.camera.shake = 8; if (window.SFX) window.SFX.snap(0); });
+    s.on('selfUnhookFailGlobal', d => { flash(`🔊 ${d.name} шумит, пытаясь сняться с крюка!`); });
 
     s.on('skillCheck', d => { S.skillPending = { ...d, start: performance.now() }; if (window.SFX) window.SFX.blip(); });
     s.on('skillCheckCancel', () => { S.skillPending = null; });
@@ -58,7 +66,7 @@ export function init() {
 
     s.on('gatesPowered', () => { flash('🚪 ВОРОТА ЗАПИТАНЫ! Беги открывать (E)'); if (window.SFX) window.SFX.chime([400, 600, 800, 1000], 90, 0.3); });
     s.on('gateOpened', d => { flash(`🚪 Ворота ${d.id + 1} ОТКРЫТЫ! Беги внутрь!`); if (window.SFX) window.SFX.chime([600, 900, 1200], 80, 0.3); });
-    s.on('playerEscaped', d => { flash(`🏃 ${d.name} СБЕЖАЛ через ворота!`); if (window.SFX) window.SFX.chime([800, 1000, 1300, 1600], 70, 0.28); });
+    s.on('playerEscaped', d => { flash(`🏃 ${d.name} СБЕЖАЛ!`); if (window.SFX) window.SFX.chime([800, 1000, 1300, 1600], 70, 0.28); });
 
     s.on('maniacSlash', d => {
         S.slashes.push({ x: d.x, y: d.y, floor: d.floor, angle: d.angle, life: 14, maxLife: 14 });
@@ -101,7 +109,7 @@ export function init() {
 
     s.on('gameStart', d => {
         S.players = d.players; S.generators = d.generators; S.hooks = d.hooks || []; S.traps = d.traps || [];
-        S.gates = d.gates || []; S.gatesPowered = !!d.gatesPowered;
+        S.gates = d.gates || []; S.gatesPowered = !!d.gatesPowered; S.camping = { active: false };
         S.bloodDecals = []; S.particles = []; S.chatHistory = []; S.spectateName = ''; S.skillPending = null; S.scoreboard = null;
         S.gameState = 'playing';
         document.getElementById('lobby').style.display = 'none';
@@ -132,7 +140,7 @@ export function init() {
         S.gameState = 'lobby';
         document.getElementById('overlay').style.display = 'none';
         S.deanVisionActive = false; S.chatHistory = []; S.spectateName = ''; S.skillPending = null; S.scoreboard = null;
-        S.gatesPowered = false;
+        S.gatesPowered = false; S.camping = { active: false };
         ui.showLobby();
     });
 }

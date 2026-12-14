@@ -1,5 +1,6 @@
 const { STUDENT_CLASSES } = require('./classes');
 const { collides, convertToFurry, checkWin, ensureStats, escapePlayer } = require('./logic');
+const { botThink } = require('./bots');
 const C = require('../config/constants');
 
 const SPEC_SPEED = 6.5;
@@ -27,6 +28,7 @@ function gameTick(players, traps, state, io, endGame) {
         const p = players[id];
         if (p.offline) continue;
         ensureStats(p);
+        if (p.isBot && (p.role === 'student' || p.role === 'maniac')) botThink(p, players, state, io, now);
         if (p.abilityCooldown > 0) p.abilityCooldown -= 33;
         if (p.stairCooldown > 0) p.stairCooldown -= 33;
 
@@ -52,6 +54,22 @@ function gameTick(players, traps, state, io, endGame) {
 
         if (p.role === 'student' && p.healthState === 'hooked') {
             p.hookTimer -= 33;
+            if (p.keys && p.keys['e'] && p.selfAttempts < C.SELF_UNHOOK_MAX) {
+                p.selfUnhookProgress = (p.selfUnhookProgress || 0) + C.SELF_UNHOOK_RATE;
+                if (p.selfUnhookProgress >= 100) {
+                    p.selfUnhookProgress = 0; p.selfAttempts++;
+                    if (Math.random() < C.SELF_UNHOOK_CHANCE) {
+                        if (p.hookId !== null && map.hooks[p.hookId]) map.hooks[p.hookId].victimId = null;
+                        p.hookId = null; p.healthState = 'injured'; p.boostUntil = now + 2000;
+                        ensureStats(p).selfUnhooks++;
+                        io.emit('playerSelfUnhooked', { id: p.id, name: p.name, attempts: p.selfAttempts });
+                    } else {
+                        p.hookTimer = Math.max(1000, p.hookTimer - C.SELF_UNHOOK_FAIL_PENALTY);
+                        io.to(p.id).emit('selfUnhookFail', { attempts: p.selfAttempts });
+                        io.emit('selfUnhookFailGlobal', { id: p.id, name: p.name });
+                    }
+                }
+            } else if (!p.keys || !p.keys['e']) p.selfUnhookProgress = Math.max(0, (p.selfUnhookProgress || 0) - 0.8);
             if (p.hookTimer <= 0) convertToFurry(p, map, io);
             continue;
         }
@@ -124,19 +142,17 @@ function gameTick(players, traps, state, io, endGame) {
                     break;
                 }
             }
-            if (!didAction) {
-                for (const oid in players) {
-                    const o = players[oid];
-                    if (oid !== id && o.role === 'student' && (o.healthState === 'injured' || o.healthState === 'dying') && o.floor === p.floor && Math.hypot(p.x - o.x, p.y - o.y) < C.INTERACT_RANGE) {
-                        o.recoverProgress += 1.4; didAction = true;
-                        if (o.recoverProgress >= 100) {
-                            o.recoverProgress = 0;
-                            o.healthState = o.healthState === 'dying' ? 'injured' : 'healthy';
-                            p.stats.heals++;
-                            io.emit('playerHealed', { id: o.id, name: o.name });
-                        }
-                        break;
+            if (!didAction) for (const oid in players) {
+                const o = players[oid];
+                if (oid !== id && o.role === 'student' && (o.healthState === 'injured' || o.healthState === 'dying') && o.floor === p.floor && Math.hypot(p.x - o.x, p.y - o.y) < C.INTERACT_RANGE) {
+                    o.recoverProgress += 1.4; didAction = true;
+                    if (o.recoverProgress >= 100) {
+                        o.recoverProgress = 0;
+                        o.healthState = o.healthState === 'dying' ? 'injured' : 'healthy';
+                        p.stats.heals++;
+                        io.emit('playerHealed', { id: o.id, name: o.name });
                     }
+                    break;
                 }
             }
             if (!didAction && state.gatesPowered) {
@@ -186,12 +202,20 @@ function gameTick(players, traps, state, io, endGame) {
         }
     }
 
-    if (!state.gatesPowered && map.generators.every(g => g.fixed)) {
-        state.gatesPowered = true;
-        io.emit('gatesPowered', {});
-    }
+    if (!state.gatesPowered && map.generators.every(g => g.fixed)) { state.gatesPowered = true; io.emit('gatesPowered', {}); }
 
-    io.emit('state', { players, generators: map.generators, hooks: map.hooks, traps, gates: state.gates, gatesPowered: state.gatesPowered });
+    let camping = { active: false };
+    if (maniac) {
+        for (const h of Object.values(players)) {
+            if (h.role === 'student' && h.healthState === 'hooked' && !h.offline && (h.floor || 1) === (maniac.floor || 1) && Math.hypot(maniac.x - h.x, maniac.y - h.y) < C.CAMP_RADIUS) {
+                camping = { active: true, maniacId: maniac.id, hookId: h.hookId };
+                break;
+            }
+        }
+    }
+    state.camping = camping;
+
+    io.emit('state', { players, generators: map.generators, hooks: map.hooks, traps, gates: state.gates, gatesPowered: state.gatesPowered, camping });
     checkWin(state.gameState, state, players, endGame);
 }
 

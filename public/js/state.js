@@ -1,8 +1,8 @@
 export const S = {
-    socket: null, myId: null, joinedName: null,
+    socket: null, myId: null, joinedName: null, version: null,
     players: {}, map: null,
     generators: [], lockers: [], hooks: [], traps: [], gates: [],
-    gatesPowered: false,
+    gatesPowered: false, camping: { active: false },
     MAP_W: 2400, MAP_H: 1800,
     gameState: 'lobby', hostId: null, currentMapKey: 'campus',
     maniacClasses: {}, studentClasses: {},

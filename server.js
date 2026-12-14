@@ -3,7 +3,7 @@ const setupSocketHandlers = require('./src/network/socket');
 const gameTick = require('./src/game/loop');
 const { initMapObjects, resetStudentState } = require('./src/game/logic');
 const MAPS = require('./src/config/maps');
-const { PORT, TICK_RATE } = require('./src/config/constants');
+const C = require('./src/config/constants');
 
 const { app, server, io } = createServer();
 
@@ -14,7 +14,7 @@ const state = {
     currentMapKey: 'campus',
     currentMap: JSON.parse(JSON.stringify(MAPS.campus)),
     MAPS,
-    gates: [], gatesPowered: false
+    gates: [], gatesPowered: false, camping: { active: false }
 };
 
 initMapObjects(state.currentMap);
@@ -27,8 +27,8 @@ function buildScoreboard(winner) {
         const isBad = p.role === 'maniac' || p.role === 'furry';
         const score = isBad
             ? (s.hooks || 0) * 100 + (s.downs || 0) * 60 + Math.round((s.chase || 0) / 1000) * 2
-            : (s.gens || 0) * 100 + (s.heals || 0) * 60 + (s.unhooks || 0) * 80 + (s.escapes || 0) * 150 + (s.skillGreat || 0) * 20 + (s.skillGood || 0) * 8 - (s.skillMiss || 0) * 10;
-        return { name: p.name, color: p.color, role: p.role, stats: s, score };
+            : (s.gens || 0) * 100 + (s.heals || 0) * 60 + (s.unhooks || 0) * 80 + (s.selfUnhooks || 0) * 120 + (s.escapes || 0) * 150 + (s.skillGreat || 0) * 20 + (s.skillGood || 0) * 8 - (s.skillMiss || 0) * 10;
+        return { name: p.name, color: p.color, role: p.role, isBot: !!p.isBot, stats: s, score };
     }).sort((a, b) => b.score - a.score);
     return { winner, mvp: rows.length ? rows[0].name : null, rows };
 }
@@ -46,6 +46,7 @@ function resetToLobby() {
     initMapObjects(state.currentMap);
     state.gates = state.currentMap.gates;
     state.gatesPowered = false;
+    state.camping = { active: false };
     for (const id in players) {
         const p = players[id];
         if (p.role === 'furry' || p.role === 'spectator' || p.role === 'escaped') p.role = 'student';
@@ -62,12 +63,12 @@ function resetToLobby() {
 
 setInterval(() => {
     if (state.gameState === 'playing') gameTick(players, traps, state, io, endGame);
-}, 1000 / TICK_RATE);
+}, 1000 / C.TICK_RATE);
 
-server.listen(PORT, () => {
+server.listen(C.PORT, () => {
     console.log('\n========================================');
-    console.log('✅ СЕРВЕР V1.0.1 ЗАПУЩЕН');
-    console.log(`🌐 Локально:        http://localhost:${PORT}`);
-    getIPs().forEach(ip => console.log(`📱 Для друзей:      http://${ip}:${PORT}`));
+    console.log(`✅ СЕРВЕР v${C.VERSION} ЗАПУЩЕН`);
+    console.log(`🌐 Локально:        http://localhost:${C.PORT}`);
+    getIPs().forEach(ip => console.log(`📱 Для друзей:      http://${ip}:${C.PORT}`));
     console.log('========================================\n');
 });
