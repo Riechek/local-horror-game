@@ -1,7 +1,7 @@
 const { createServer, getIPs } = require('./src/network/server');
 const setupSocketHandlers = require('./src/network/socket');
 const gameTick = require('./src/game/loop');
-const { initMapObjects, resetStudentState } = require('./src/game/logic');
+const { initMapObjects, resetStudentState, assignSpawns } = require('./src/game/logic');
 const MAPS = require('./src/config/maps');
 const C = require('./src/config/constants');
 
@@ -20,6 +20,11 @@ const state = {
 initMapObjects(state.currentMap);
 state.gates = state.currentMap.gates;
 setupSocketHandlers(io, players, traps, state);
+
+function firstActive() {
+    const c = Object.values(players).find(x => !x.offline && x.role !== 'spectator' && x.role !== 'escaped');
+    return c ? c.id : null;
+}
 
 function buildScoreboard(winner) {
     const rows = Object.values(players).filter(p => p.role !== 'spectator').map(p => {
@@ -49,14 +54,15 @@ function resetToLobby() {
     state.camping = { active: false };
     for (const id in players) {
         const p = players[id];
-        if (p.role === 'furry' || p.role === 'spectator' || p.role === 'escaped') p.role = 'student';
-        p.spectateTargetId = null;
-        resetStudentState(p);
-        const s = state.currentMap.spawns[Math.floor(Math.random() * state.currentMap.spawns.length)];
-        p.x = s.x; p.y = s.y; p.floor = s.floor || 1;
+        if (p.wantsSpectate) p.role = 'spectator';
+        else if (p.role === 'furry' || p.role === 'spectator' || p.role === 'escaped') p.role = 'student';
+        p.checking = null; p.lockerCheckCd = 0;
+        if (p.role !== 'spectator') resetStudentState(p);
         p.offline = false; p.alive = true; p.keys = {};
         p.hiding = false; p.hidingIn = null; p.abilityCooldown = 0; p.attackCooldown = 0;
     }
+    assignSpawns(players, state.currentMap);
+    for (const id in players) if (players[id].role === 'spectator') players[id].spectateTargetId = firstActive();
     state.gameState = 'lobby';
     io.emit('backToLobby', { players, hostId: state.hostId, mapKey: state.currentMapKey });
 }

@@ -12,7 +12,7 @@ export function init() {
 
     versionBadge = document.createElement('div');
     versionBadge.id = 'versionBadge';
-    versionBadge.style.cssText = 'position:fixed; bottom:8px; left:15px; z-index:11; font:bold 11px "Courier New",monospace; color:#64748b; background:rgba(10,14,23,0.7); padding:3px 8px; border-radius:5px; border:1px solid rgba(148,163,184,0.2); pointer-events:none;';
+    versionBadge.style.cssText = 'position:fixed; bottom:8px; right:15px; z-index:11; font:bold 11px "Courier New",monospace; color:#64748b; background:rgba(10,14,23,0.7); padding:3px 8px; border-radius:5px; border:1px solid rgba(148,163,184,0.2); pointer-events:none;';
     document.body.appendChild(versionBadge);
     updateVersionBadge();
 
@@ -34,7 +34,7 @@ export function init() {
 }
 
 export function updateVersionBadge() {
-    if (versionBadge) versionBadge.textContent = `🐾 v${S.version || VERSION} · local-horror`;
+    if (versionBadge) versionBadge.textContent = `🐾 v${S.version || VERSION}`;
 }
 
 function join() {

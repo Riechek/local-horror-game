@@ -212,6 +212,13 @@ function drawCharacter(p, isMe, m, myFloor) {
         ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(-24, 20, 48, 6);
         ctx.fillStyle = '#2ed573'; ctx.fillRect(-23, 21, 46 * (p.recoverProgress / 100), 4);
     }
+    if ((p.role === 'maniac' || p.role === 'furry') && p.checking) {
+        const pr = Math.min(1, (Date.now() - p.checking.start) / p.checking.duration);
+        ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(-24, 40, 48, 6);
+        ctx.fillStyle = '#f1c40f'; ctx.fillRect(-23, 41, 46 * pr, 4);
+        ctx.fillStyle = '#f1c40f'; ctx.font = 'bold 11px "Courier New", monospace';
+        ctx.fillText('🔍 проверка шкафа', 0, 58);
+    }
     ctx.restore();
 }
 
@@ -351,7 +358,7 @@ function frame() {
                 ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 2;
                 ctx.strokeRect(l.x - 4, l.y - 4, l.w + 8, l.h + 8);
                 ctx.fillStyle = '#ff4757'; ctx.font = 'bold 12px "Courier New", monospace'; ctx.textAlign = 'center';
-                ctx.fillText('[E] ПРОВЕРИТЬ', l.x + l.w / 2, l.y - 9);
+                ctx.fillText('[E] ПРОВЕРИТЬ (3с)', l.x + l.w / 2, l.y - 9);
             }
         }
     }
@@ -465,7 +472,7 @@ function frame() {
         if (watch) {
             ctx.fillText(`ЗРИТЕЛЬ: SPACE/ЛКМ — следить | C/ПКМ или WASD — полёт | 1-${maxFloor()} — этаж`, 15, S.VIEW_H - 16);
             if (S.spectateName) { ctx.fillStyle = '#f1c40f'; ctx.font = 'bold 14px "Courier New", monospace'; ctx.fillText(`👁️ Слежка: ${S.spectateName}`, 15, S.VIEW_H - 42); }
-        } else if (m && m.role === 'maniac') ctx.fillText('ЛКМ — удар | E — поднять / крюк / шкаф | F — способность', 15, S.VIEW_H - 16);
+        } else if (m && m.role === 'maniac') ctx.fillText('ЛКМ — удар | E — поднять / крюк / шкаф (3с) | F — способность', 15, S.VIEW_H - 16);
         else if (m && m.healthState === 'hooked') ctx.fillText('🪝 E (зажать) — попытка сняться с крюка (шанс 25%, 3 попытки)', 15, S.VIEW_H - 16);
         else if (S.gatesPowered) ctx.fillText('🚪 ВОРОТА ЗАПИТАНЫ! Добеги до ворот (1 этаж) и удержи E, затем беги внутрь!', 15, S.VIEW_H - 16);
         else ctx.fillText('WASD — бег | E (зажать) — чинить / спасать | Q — шкаф | SPACE — skill check | Enter — чат', 15, S.VIEW_H - 16);

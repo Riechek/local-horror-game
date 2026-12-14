@@ -1,5 +1,5 @@
 const { STUDENT_CLASSES } = require('./classes');
-const { collides, convertToFurry, checkWin, ensureStats, escapePlayer } = require('./logic');
+const { collides, convertToFurry, checkWin, ensureStats, escapePlayer, finishLockerCheck } = require('./logic');
 const { botThink } = require('./bots');
 const C = require('../config/constants');
 
@@ -31,6 +31,16 @@ function gameTick(players, traps, state, io, endGame) {
         if (p.isBot && (p.role === 'student' || p.role === 'maniac')) botThink(p, players, state, io, now);
         if (p.abilityCooldown > 0) p.abilityCooldown -= 33;
         if (p.stairCooldown > 0) p.stairCooldown -= 33;
+
+        if ((p.role === 'maniac' || p.role === 'furry') && p.checking) {
+            const locker = p.checking.locker;
+            const lx = locker.x + locker.w / 2, ly = locker.y + locker.h / 2;
+            if ((locker.floor || 1) !== p.floor || Math.hypot(p.x - lx, p.y - ly) > C.CHECK_RANGE + 30) {
+                p.checking = null; io.to(id).emit('lockerCheckCancel', {});
+            } else if (now >= p.checking.start + p.checking.duration) {
+                finishLockerCheck(p, players, map, io, now);
+            }
+        }
 
         if (p.role === 'spectator' || p.role === 'escaped') {
             const k = p.keys;
@@ -86,6 +96,7 @@ function gameTick(players, traps, state, io, endGame) {
         if (p.role === 'maniac') {
             if (p.wipeUntil > now) curSpeed *= 0.45;
             else if (p.carryingId) curSpeed *= 0.82;
+            if (p.checking) curSpeed *= 0.35;
         } else if (p.role === 'student') {
             if (p.boostUntil > now) curSpeed *= 1.55;
             else if (p.healthState === 'dying') curSpeed = 1.1;
@@ -104,7 +115,7 @@ function gameTick(players, traps, state, io, endGame) {
             if (!collides(p.x, p.y + dy, p.floor, map)) p.y += dy;
         }
 
-        if (p.stairCooldown <= 0 && map.stairs) {
+        if (!p.isBot && p.stairCooldown <= 0 && map.stairs) {
             for (const st of map.stairs) {
                 if ((st.floor || 1) === p.floor && p.x > st.x && p.x < st.x + st.w && p.y > st.y && p.y < st.y + st.h) {
                     p.floor = st.targetFloor; p.x = st.targetX; p.y = st.targetY; p.stairCooldown = 1500;

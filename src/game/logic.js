@@ -12,6 +12,21 @@ function collides(x, y, floor, currentMap) {
     return false;
 }
 
+function lineOfSight(map, a, b) {
+    if (!map || !a || !b) return false;
+    if ((a.floor || 1) !== (b.floor || 1)) return false;
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    const steps = Math.ceil(d / 10);
+    for (let i = 1; i < steps; i++) {
+        const t = i / steps, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+        for (const w of map.walls) {
+            if ((w.floor || 1) !== (a.floor || 1)) continue;
+            if (x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h) return false;
+        }
+    }
+    return true;
+}
+
 function initMapObjects(map) {
     for (const g of map.generators) { g.progress = 0; g.fixed = false; }
     for (const l of map.lockers) l.occupiedBy = null;
@@ -52,6 +67,8 @@ function applyManiacClass(p) {
     p.carryingId = null;
     p.attackCooldown = 0;
     p.wipeUntil = 0;
+    p.checking = null;
+    p.lockerCheckCd = 0;
 }
 
 function convertToFurry(p, currentMap, io) {
@@ -76,7 +93,62 @@ function escapePlayer(p, io) {
     io.emit('playerEscaped', { id: p.id, name: p.name });
 }
 
-function performAttack(p, players, io, now) {
+function assignSpawns(players, map) {
+    const spawns = map.spawns || [];
+    if (!spawns.length) return;
+    const pick = () => spawns[Math.floor(Math.random() * spawns.length)];
+    const maniac = Object.values(players).find(p => p.role === 'maniac' && !p.offline);
+    if (maniac) { const s = pick(); maniac.x = s.x; maniac.y = s.y; maniac.floor = s.floor || 1; }
+    for (const p of Object.values(players)) {
+        if (p === maniac) continue;
+        let best = null, bestD = -1;
+        for (let i = 0; i < 32; i++) {
+            const s = pick();
+            const d = maniac ? (((s.floor || 1) === (maniac.floor || 1)) ? Math.hypot(s.x - maniac.x, s.y - maniac.y) : 1e9) : 1e9;
+            if (d >= C.SAFE_SPAWN_DIST) { best = s; break; }
+            if (d > bestD) { bestD = d; best = s; }
+        }
+        if (!best) best = pick();
+        p.x = best.x; p.y = best.y; p.floor = best.floor || 1;
+    }
+}
+
+function applySkillCheck(p, map, io, quality) {
+    const gen = map.generators.find(g => g.id === (p.skill && p.skill.genId));
+    if (!gen) { p.skill = null; return; }
+    const q = ['great', 'good', 'miss'].includes(quality) ? quality : 'miss';
+    const st = ensureStats(p);
+    if (q === 'great') { gen.progress = Math.min(100, gen.progress + C.SKILL_GREAT_BONUS); st.skillGreat++; }
+    else if (q === 'good') { gen.progress = Math.min(100, gen.progress + C.SKILL_GOOD_BONUS); st.skillGood++; }
+    else { gen.progress = Math.max(0, gen.progress - C.SKILL_MISS_PENALTY); st.skillMiss++; io.emit('skillCheckFail', { id: p.id, name: p.name, x: p.x, y: p.y, floor: p.floor }); }
+    io.to(p.id).emit('skillCheckFeedback', { quality: q });
+    if (gen.progress >= 100 && !gen.fixed) { gen.fixed = true; st.gens++; io.emit('genFixed', { name: gen.name }); }
+    p.skill = null;
+}
+
+function hideInLocker(p, map, io) {
+    if (p.hiding) return true;
+    for (const locker of map.lockers) {
+        if ((locker.floor || 1) !== p.floor) continue;
+        const lx = locker.x + locker.w / 2, ly = locker.y + locker.h / 2;
+        if (Math.hypot(p.x - lx, p.y - ly) < C.HIDE_RANGE) {
+            if (locker.occupiedBy) continue;
+            p.hiding = true; p.hidingIn = locker; locker.occupiedBy = p.id; p.keys = {};
+            io.emit('playerHide', { id: p.id, locker });
+            return true;
+        }
+    }
+    return false;
+}
+
+function unhideLocker(p, io) {
+    if (!p.hiding) return;
+    if (p.hidingIn) p.hidingIn.occupiedBy = null;
+    p.hiding = false; p.hidingIn = null; p.keys = {};
+    io.emit('playerUnhide', { id: p.id });
+}
+
+function performAttack(p, players, map, io, now) {
     if (p.role !== 'maniac' && p.role !== 'furry') return false;
     if (p.attackCooldown > now) return false;
     p.attackCooldown = now + 900;
@@ -86,6 +158,7 @@ function performAttack(p, players, io, now) {
         if (id === p.id || t.offline || t.role !== 'student') continue;
         if (t.hiding || t.healthState === 'hooked' || t.healthState === 'carried') continue;
         if (t.floor !== p.floor) continue;
+        if (!lineOfSight(map, p, t)) continue;
         const d = Math.hypot(t.x - p.x, t.y - p.y);
         if (d <= C.ATTACK_RANGE) {
             const a2t = Math.atan2(t.y - p.y, t.x - p.x);
@@ -107,7 +180,24 @@ function performAttack(p, players, io, now) {
     return false;
 }
 
+function finishLockerCheck(p, players, map, io, now) {
+    const locker = p.checking.locker;
+    p.checking = null;
+    p.lockerCheckCd = now + C.LOCKER_CHECK_COOLDOWN;
+    if (locker.occupiedBy) {
+        const other = players[locker.occupiedBy];
+        if (other && other.role === 'student') {
+            other.hiding = false; other.hidingIn = null; locker.occupiedBy = null;
+            p.carryingId = other.id; other.healthState = 'carried'; other.carriedBy = p.id;
+            io.emit('lockerFound', { id: other.id, name: other.name });
+            io.emit('playerUnhide', { id: other.id });
+        }
+    }
+    io.to(p.id).emit('lockerCheckDone', {});
+}
+
 function maniacInteract(p, players, map, io) {
+    const now = Date.now();
     if (p.carryingId) {
         const victim = players[p.carryingId];
         let hooked = false;
@@ -142,15 +232,10 @@ function maniacInteract(p, players, map, io) {
         if ((locker.floor || 1) !== p.floor) continue;
         const lx = locker.x + locker.w / 2, ly = locker.y + locker.h / 2;
         if (Math.hypot(p.x - lx, p.y - ly) < C.CHECK_RANGE) {
-            if (locker.occupiedBy) {
-                const other = players[locker.occupiedBy];
-                if (other && other.role === 'student') {
-                    other.hiding = false; other.hidingIn = null; locker.occupiedBy = null;
-                    p.carryingId = other.id; other.healthState = 'carried'; other.carriedBy = p.id;
-                    io.emit('lockerFound', { id: other.id, name: other.name });
-                    io.emit('playerUnhide', { id: other.id });
-                }
-            }
+            if (p.checking) return;
+            if (p.lockerCheckCd && p.lockerCheckCd > now) { io.to(p.id).emit('lockerCheckCooldown', {}); return; }
+            p.checking = { locker, start: now, duration: C.LOCKER_CHECK_MIN + Math.random() * (C.LOCKER_CHECK_MAX - C.LOCKER_CHECK_MIN) };
+            io.to(p.id).emit('lockerCheckStart', { duration: p.checking.duration });
             return;
         }
     }
@@ -163,4 +248,4 @@ function checkWin(gameState, state, players, endGame) {
     if (active.length === 0) endGame(escaped.length > 0 ? 'survivors' : 'maniac');
 }
 
-module.exports = { collides, initMapObjects, ensureStats, resetStudentState, applyManiacClass, convertToFurry, escapePlayer, performAttack, maniacInteract, checkWin };
+module.exports = { collides, lineOfSight, initMapObjects, ensureStats, resetStudentState, applyManiacClass, convertToFurry, escapePlayer, assignSpawns, applySkillCheck, hideInLocker, unhideLocker, performAttack, maniacInteract, finishLockerCheck, checkWin };

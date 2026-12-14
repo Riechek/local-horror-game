@@ -11,6 +11,7 @@ export const S = {
     pressed: new Set(),
     deanVisionActive: false, deanVisionTimer: 0,
     isAdmin: false, adminWallhack: false, spectateName: '',
+    showBotPaths: true,
     particles: [], bloodDecals: [], slashes: [], chatHistory: [],
     skillPending: null, scoreboard: null,
     flashMsg: '', flashT: 0,

@@ -1,22 +1,29 @@
 const C = require('../config/constants');
-const { ensureStats, resetStudentState, applyManiacClass, performAttack, maniacInteract } = require('./logic');
+const { ensureStats, resetStudentState, applyManiacClass, performAttack, maniacInteract, collides, lineOfSight, applySkillCheck, hideInLocker, unhideLocker } = require('./logic');
 
 let botCounter = 0;
 const COLORS = ['#2ecc71', '#3498db', '#f1c40f', '#9b59b6', '#1abc9c', '#e84393', '#ff7f50', '#00cec9'];
+const CELL = 40;
+const gridCache = new Map();
+const MANIAC_VIEW = 520;
+const CONE_DOT = 0.25;
+const CLOSE_DIST = 80;
 
 function addBot(players, role, maniacClass, studentClass) {
     if (Object.keys(players).length >= C.BOT_MAX_PLAYERS) return null;
     const n = ++botCounter;
     const id = 'bot_' + n;
     const p = {
-        id, isBot: true,
+        id, isBot: true, wantsSpectate: false,
         x: 150, y: 150, floor: 1, angle: 0,
         role: role === 'maniac' ? 'maniac' : 'student',
         name: (role === 'maniac' ? '🤖 Бот-маньяк ' : '🤖 Бот-студент ') + n,
         color: COLORS[n % COLORS.length],
         keys: {}, alive: true, offline: false, hiding: false, hidingIn: null,
         maniacClass: maniacClass || 'furry', studentClass: studentClass || 'botan',
-        abilityCooldown: 0, spectateTargetId: null
+        abilityCooldown: 0, spectateTargetId: null,
+        botPath: null, botPathIdx: 0, botPathGoal: null, botPathUntil: 0,
+        botHookCd: 0, botWp: 0, botWpUntil: 0, botIdle: 0, botLastSeen: null
     };
     ensureStats(p);
     if (p.role === 'maniac') applyManiacClass(p); else resetStudentState(p);
@@ -32,91 +39,252 @@ function removeBot(players, id) {
     return true;
 }
 
-function setMove(p, tx, ty) {
-    const dx = tx - p.x, dy = ty - p.y;
-    p.keys = {};
-    if (Math.abs(dx) > 6) p.keys[dx > 0 ? 'd' : 'a'] = true;
-    if (Math.abs(dy) > 6) p.keys[dy > 0 ? 's' : 'w'] = true;
-    if (dx || dy) p.angle = Math.atan2(dy, dx);
+function getGrid(map, key) {
+    const ck = key + ':' + map.w + 'x' + map.h + ':' + (map.floors || 2);
+    if (gridCache.has(ck)) return gridCache.get(ck);
+    const cols = Math.ceil(map.w / CELL), rows = Math.ceil(map.h / CELL);
+    const blocked = {};
+    for (let f = 1; f <= (map.floors || 2); f++) {
+        const arr = new Uint8Array(cols * rows);
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+            arr[r * cols + c] = collides(c * CELL + CELL / 2, r * CELL + CELL / 2, f, map) ? 1 : 0;
+        }
+        blocked[f] = arr;
+    }
+    const g = { cols, rows, blocked };
+    gridCache.set(ck, g);
+    return g;
 }
 
-function navTo(p, tx, ty, tf, map) {
+function cellOf(x, y) { return { c: Math.floor(x / CELL), r: Math.floor(y / CELL) }; }
+
+function nearestOpen(g, blocked, cell) {
+    const c = Math.max(0, Math.min(g.cols - 1, cell.c)), r = Math.max(0, Math.min(g.rows - 1, cell.r));
+    if (!blocked[r * g.cols + c]) return { c, r };
+    for (let rad = 1; rad <= 5; rad++) {
+        for (let dr = -rad; dr <= rad; dr++) for (let dc = -rad; dc <= rad; dc++) {
+            if (Math.max(Math.abs(dr), Math.abs(dc)) !== rad) continue;
+            const nc = c + dc, nr = r + dr;
+            if (nc < 0 || nr < 0 || nc >= g.cols || nr >= g.rows) continue;
+            if (!blocked[nr * g.cols + nc]) return { c: nc, r: nr };
+        }
+    }
+    return null;
+}
+
+function bfs(g, blocked, s, e) {
+    const N = g.cols * g.rows;
+    const prev = new Int32Array(N).fill(-1);
+    const si = s.r * g.cols + s.c, goal = e.r * g.cols + e.c;
+    if (si === goal) return [];
+    const q = [si]; prev[si] = si;
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    let head = 0;
+    while (head < q.length) {
+        const cur = q[head++];
+        if (cur === goal) break;
+        const cc = cur % g.cols, cr = (cur - cc) / g.cols;
+        for (const [dc, dr] of dirs) {
+            const nc = cc + dc, nr = cr + dr;
+            if (nc < 0 || nr < 0 || nc >= g.cols || nr >= g.rows) continue;
+            const ni = nr * g.cols + nc;
+            if (blocked[ni] || prev[ni] !== -1) continue;
+            if (dc && dr && (blocked[cr * g.cols + nc] || blocked[nr * g.cols + cc])) continue;
+            prev[ni] = cur; q.push(ni);
+        }
+    }
+    if (prev[goal] === -1) return null;
+    const path = [];
+    let cur = goal;
+    while (cur !== si) {
+        path.push({ x: (cur % g.cols) * CELL + CELL / 2, y: Math.floor(cur / g.cols) * CELL + CELL / 2 });
+        cur = prev[cur];
+    }
+    path.reverse();
+    return path;
+}
+
+function findPath(map, key, f, fx, fy, tx, ty) {
+    const g = getGrid(map, key);
+    const blocked = g.blocked[f] || g.blocked[1];
+    const s = nearestOpen(g, blocked, cellOf(fx, fy));
+    const e = nearestOpen(g, blocked, cellOf(tx, ty));
+    if (!s || !e) return null;
+    return bfs(g, blocked, s, e);
+}
+
+function farCellFrom(map, key, f, mx, my) {
+    const g = getGrid(map, key);
+    const blocked = g.blocked[f] || g.blocked[1];
+    let best = null, bestD = -1;
+    for (let r = 0; r < g.rows; r += 2) for (let c = 0; c < g.cols; c += 2) {
+        if (blocked[r * g.cols + c]) continue;
+        const x = c * CELL + CELL / 2, y = r * CELL + CELL / 2;
+        const d = Math.hypot(x - mx, y - my);
+        if (d > bestD) { bestD = d; best = { x, y }; }
+    }
+    return best;
+}
+
+function patrolPoints(map) {
+    return [
+        ...map.generators.map(g => ({ x: g.x + g.w / 2, y: g.y + g.h / 2, floor: g.floor || 1 })),
+        ...map.hooks.map(h => ({ x: h.x, y: h.y, floor: h.floor || 1 })),
+        ...map.lockers.map(l => ({ x: l.x + l.w / 2, y: l.y + l.h / 2, floor: l.floor || 1 }))
+    ];
+}
+
+function inRect(p, r) { return p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h; }
+
+function nav(p, tx, ty, tf, map, key, now, io) {
     if ((p.floor || 1) !== (tf || 1)) {
         const dir = (tf || 1) > (p.floor || 1) ? 1 : -1;
-        const st = (map.stairs || []).find(s => (s.floor || 1) === (p.floor || 1) && s.targetFloor === (p.floor || 1) + dir);
-        if (st) { setMove(p, st.x + st.w / 2, st.y + st.h / 2); return false; }
+        const stair = (map.stairs || []).find(s => (s.floor || 1) === (p.floor || 1) && s.targetFloor === (p.floor || 1) + dir);
+        if (stair) {
+            if (inRect(p, stair)) {
+                p.floor = stair.targetFloor; p.x = stair.targetX; p.y = stair.targetY;
+                p.stairCooldown = 1500; p.botPath = null; p.botPathIdx = 0; p.keys = {};
+                if (io) io.to(p.id).emit('floorChanged', { floor: p.floor });
+                return;
+            }
+            tx = stair.x + stair.w / 2; ty = stair.y + stair.h / 2; tf = p.floor;
+        }
     }
-    setMove(p, tx, ty);
-    return true;
+    const goalKey = Math.round(tx / CELL) + ',' + Math.round(ty / CELL) + ',' + (tf || 1);
+    if (!p.botPath || p.botPathGoal !== goalKey || now > p.botPathUntil || p.botPathIdx >= p.botPath.length) {
+        p.botPath = findPath(map, key, p.floor || 1, p.x, p.y, tx, ty) || [];
+        p.botPathIdx = 0; p.botPathGoal = goalKey; p.botPathUntil = now + 800;
+    }
+    let wp = p.botPath[p.botPathIdx];
+    if (!wp) wp = { x: tx, y: ty };
+    if (Math.hypot(p.x - wp.x, p.y - wp.y) < CELL * 0.5) {
+        p.botPathIdx++;
+        wp = p.botPath[p.botPathIdx] || { x: tx, y: ty };
+    }
+    const dx = wp.x - p.x, dy = wp.y - p.y;
+    p.keys = {};
+    if (Math.abs(dx) > 4) p.keys[dx > 0 ? 'd' : 'a'] = true;
+    if (Math.abs(dy) > 4) p.keys[dy > 0 ? 's' : 'w'] = true;
+    if (dx || dy) p.angle = Math.atan2(dy, dx);
+
+    if (!p.keys.w && !p.keys.a && !p.keys.s && !p.keys.d) {
+        p.botIdle = (p.botIdle || 0) + 33;
+        if (p.botIdle > 400) { p.botIdle = 0; p.botPath = null; p.botPathUntil = 0; }
+    } else p.botIdle = 0;
 }
 const dist = (a, x, y) => Math.hypot(a.x - x, a.y - y);
 
+function patrol(p, map, key, now, io) {
+    const pts = patrolPoints(map);
+    if (!pts.length) return;
+    if (p.botWp >= pts.length) p.botWp = 0;
+    let wp = pts[p.botWp];
+    if (now > (p.botWpUntil || 0) || dist(p, wp.x, wp.y) < 50) {
+        p.botWp = (p.botWp + 1) % pts.length;
+        p.botWpUntil = now + 6000;
+        wp = pts[p.botWp];
+    }
+    nav(p, wp.x, wp.y, wp.floor, map, key, now, io);
+    const nearOcc = map.lockers.find(l => l.occupiedBy && (l.floor || 1) === (p.floor || 1) && dist(p, l.x + l.w / 2, l.y + l.h / 2) < C.CHECK_RANGE);
+    if (nearOcc) maniacInteract(p, playersRef, map, io);
+}
+let playersRef = {};
+
+function canSee(p, t, map) {
+    if ((t.floor || 1) !== (p.floor || 1)) return false;
+    const d = dist(p, t.x, t.y);
+    if (d < CLOSE_DIST) return true;
+    if (d > MANIAC_VIEW) return false;
+    if (!lineOfSight(map, p, t)) return false;
+    const dx = (t.x - p.x) / d, dy = (t.y - p.y) / d;
+    const fx = Math.cos(p.angle || 0), fy = Math.sin(p.angle || 0);
+    return (dx * fx + dy * fy) > CONE_DOT;
+}
+
 function botThink(p, players, state, io, now) {
+    playersRef = players;
     const map = state.currentMap;
+    const key = state.currentMapKey;
     p.keys = {};
     if (p.role === 'student') {
         if (p.healthState === 'hooked') { p.keys = { e: true }; return; }
-        if (p.healthState === 'carried' || p.hiding) return;
+        if (p.healthState === 'carried') return;
         const maniac = Object.values(players).find(o => o.role === 'maniac' && !o.offline);
-        const mates = Object.values(players).filter(o => o.id !== p.id && !o.offline && o.role === 'student');
+        const maniacNear = maniac && (maniac.floor || 1) === (p.floor || 1) && dist(p, maniac.x, maniac.y) < 240;
+        if (p.hiding) { if (!maniacNear) unhideLocker(p, io); return; }
+        if (p.skill) applySkillCheck(p, map, io, 'great');
         if (state.gatesPowered) {
             const open = (state.gates || []).find(g => g.open);
-            if (open) { navTo(p, open.x + open.w / 2, open.y + open.h / 2, open.floor || 1, map); return; }
+            if (open) { nav(p, open.x + open.w / 2, open.y + open.h / 2, open.floor || 1, map, key, now, io); return; }
             const g = (state.gates || [])[0];
             if (g) {
-                const arrived = navTo(p, g.x + g.w / 2, g.y + g.h / 2, g.floor || 1, map);
-                if (arrived && dist(p, g.x + g.w / 2, g.y + g.h / 2) < C.GATE_RANGE) p.keys.e = true;
+                nav(p, g.x + g.w / 2, g.y + g.h / 2, g.floor || 1, map, key, now, io);
+                if ((g.floor || 1) === (p.floor || 1) && dist(p, g.x + g.w / 2, g.y + g.h / 2) < C.GATE_RANGE) p.keys.e = true;
             }
             return;
         }
-        if (maniac && (maniac.floor || 1) === (p.floor || 1) && dist(p, maniac.x, maniac.y) < 260) {
-            setMove(p, p.x * 2 - maniac.x, p.y * 2 - maniac.y);
+        if (maniacNear) {
+            if (hideInLocker(p, map, io)) return;
+            const far = farCellFrom(map, key, p.floor || 1, maniac.x, maniac.y);
+            if (far) nav(p, far.x, far.y, p.floor || 1, map, key, now, io);
             return;
         }
+        const mates = Object.values(players).filter(o => o.id !== p.id && !o.offline && o.role === 'student');
         const hooked = mates.find(o => o.healthState === 'hooked');
         if (hooked) {
-            const arrived = navTo(p, hooked.x, hooked.y, hooked.floor || 1, map);
-            if (arrived && dist(p, hooked.x, hooked.y) < C.INTERACT_RANGE) p.keys.e = true;
+            nav(p, hooked.x, hooked.y, hooked.floor || 1, map, key, now, io);
+            if ((hooked.floor || 1) === (p.floor || 1) && dist(p, hooked.x, hooked.y) < C.INTERACT_RANGE) p.keys.e = true;
             return;
         }
         const hurt = mates.find(o => o.healthState === 'injured' || o.healthState === 'dying');
         if (hurt) {
-            const arrived = navTo(p, hurt.x, hurt.y, hurt.floor || 1, map);
-            if (arrived && dist(p, hurt.x, hurt.y) < C.INTERACT_RANGE) p.keys.e = true;
+            nav(p, hurt.x, hurt.y, hurt.floor || 1, map, key, now, io);
+            if ((hurt.floor || 1) === (p.floor || 1) && dist(p, hurt.x, hurt.y) < C.INTERACT_RANGE) p.keys.e = true;
             return;
         }
         const gens = map.generators.filter(g => !g.fixed);
         gens.sort((a, b) => (((a.floor || 1) === (p.floor || 1) ? 0 : 10000) + dist(p, a.x, a.y)) - (((b.floor || 1) === (p.floor || 1) ? 0 : 10000) + dist(p, b.x, b.y)));
         const g = gens[0];
         if (g) {
-            const arrived = navTo(p, g.x + g.w / 2, g.y + g.h / 2, g.floor || 1, map);
-            if (arrived && dist(p, g.x + g.w / 2, g.y + g.h / 2) < C.REPAIR_RANGE) p.keys.e = true;
-        } else setMove(p, p.x + Math.cos(now / 900) * 60, p.y + Math.sin(now / 900) * 60);
+            nav(p, g.x + g.w / 2, g.y + g.h / 2, g.floor || 1, map, key, now, io);
+            if ((g.floor || 1) === (p.floor || 1) && dist(p, g.x + g.w / 2, g.y + g.h / 2) < C.REPAIR_RANGE) p.keys.e = true;
+        } else patrol(p, map, key, now, io);
         return;
     }
     if (p.role === 'maniac') {
+        if (p.checking) {
+            const l = p.checking.locker;
+            nav(p, l.x + l.w / 2, l.y + l.h / 2, p.floor, map, key, now, io);
+            return;
+        }
         if (p.carryingId) {
             const hook = map.hooks.find(h => !h.victimId && (h.floor || 1) === (p.floor || 1));
             if (hook) {
-                const arrived = navTo(p, hook.x, hook.y, p.floor, map);
-                if (arrived && dist(p, hook.x, hook.y) < C.INTERACT_RANGE) maniacInteract(p, players, map, io);
+                nav(p, hook.x, hook.y, p.floor, map, key, now, io);
+                if (dist(p, hook.x, hook.y) < C.INTERACT_RANGE) { maniacInteract(p, players, map, io); if (!p.carryingId) p.botHookCd = now + 5000; }
             }
             return;
         }
+        if (p.botHookCd && now < p.botHookCd) { patrol(p, map, key, now, io); return; }
         const dying = Object.values(players).find(o => o.role === 'student' && o.healthState === 'dying' && !o.offline && (o.floor || 1) === (p.floor || 1));
         if (dying && dist(p, dying.x, dying.y) < C.INTERACT_RANGE) { maniacInteract(p, players, map, io); return; }
-        const targets = Object.values(players).filter(o => o.role === 'student' && !o.offline && o.healthState !== 'hooked' && o.healthState !== 'carried' && !o.hiding);
-        targets.sort((a, b) => (((a.floor || 1) === (p.floor || 1) ? 0 : 10000) + dist(p, a.x, a.y)) - (((b.floor || 1) === (p.floor || 1) ? 0 : 10000) + dist(p, b.x, b.y)));
+        const targets = Object.values(players).filter(o => o.role === 'student' && !o.offline && o.healthState !== 'hooked' && o.healthState !== 'carried' && !o.hiding && canSee(p, o, map));
+        targets.sort((a, b) => dist(p, a.x, a.y) - dist(p, b.x, b.y));
         const t = targets[0];
-        if (!t) {
-            const locker = map.lockers.find(l => l.occupiedBy && (l.floor || 1) === (p.floor || 1) && dist(p, l.x, l.y) < C.CHECK_RANGE);
-            if (locker) maniacInteract(p, players, map, io);
-            else setMove(p, p.x + Math.cos(now / 1100) * 80, p.y + Math.sin(now / 1100) * 80);
+        if (t) {
+            p.botLastSeen = { x: t.x, y: t.y, floor: t.floor || 1, until: now + 3000 };
+            nav(p, t.x, t.y, t.floor || 1, map, key, now, io);
+            p.angle = Math.atan2(t.y - p.y, t.x - p.x);
+            if (dist(p, t.x, t.y) < C.ATTACK_RANGE * 0.95) performAttack(p, players, map, io, now);
             return;
         }
-        navTo(p, t.x, t.y, t.floor || 1, map);
-        p.angle = Math.atan2(t.y - p.y, t.x - p.x);
-        if ((t.floor || 1) === (p.floor || 1) && dist(p, t.x, t.y) < C.ATTACK_RANGE * 0.9) performAttack(p, players, io, now);
+        if (p.botLastSeen && now < p.botLastSeen.until) {
+            nav(p, p.botLastSeen.x, p.botLastSeen.y, p.botLastSeen.floor, map, key, now, io);
+            if (dist(p, p.botLastSeen.x, p.botLastSeen.y) < 40) p.botLastSeen = null;
+            return;
+        }
+        p.botLastSeen = null;
+        patrol(p, map, key, now, io);
     }
 }
 

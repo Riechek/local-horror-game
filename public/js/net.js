@@ -41,6 +41,9 @@ export function init() {
     s.on('lockerFound', d => { S.camera.shake = 10; flash(`🔍 Маньяк вытащил ${d.name} из шкафа!`); });
     s.on('lockerBusy', () => flash('⚠️ Шкафчик занят!'));
     s.on('noLockerNearby', () => flash('⚠️ Нет шкафчика рядом!'));
+    s.on('lockerCheckStart', d => flash(`🔍 Проверка шкафа ${(d.duration / 1000).toFixed(1)}с — стой рядом!`));
+    s.on('lockerCheckCancel', () => flash('⚠️ Проверка шкафа прервана (отошёл)'));
+    s.on('lockerCheckCooldown', () => flash('⏳ Кулдаун проверки шкафа'));
     s.on('trapPlaced', d => S.traps.push(d));
     s.on('trapTriggered', d => { S.camera.shake = 12; flash(`⚠️ ${S.players[d.id]?.name || 'Студент'} попал в капкан!`); });
     s.on('deanVision', d => { S.deanVisionActive = true; S.deanVisionTimer = d.duration; S.camera.shake = 6; });
