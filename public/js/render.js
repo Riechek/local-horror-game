@@ -13,6 +13,8 @@ const FLOORS = {
 function floorTheme(f) { return FLOORS[f] || FLOORS[1]; }
 function maxFloor() { return (S.map && S.map.floors) || 2; }
 
+let lastFrame = 0;
+
 export function init() {
     createPatterns();
     window.addEventListener('resize', () => {
@@ -44,12 +46,17 @@ function createPatterns() {
     S.floor2Pattern = ctx.createPattern(c2, 'repeat');
 }
 
-function updateCamera(p) {
+function updateCamera(p, dt) {
     const tx = Math.max(0, Math.min(S.MAP_W - S.VIEW_W, p.x - S.VIEW_W / 2));
     const ty = Math.max(0, Math.min(S.MAP_H - S.VIEW_H, p.y - S.VIEW_H / 2));
-    S.camera.x += (tx - S.camera.x) * 0.18;
-    S.camera.y += (ty - S.camera.y) * 0.18;
-    if (S.camera.shake > 0) { S.camera.shake *= 0.85; if (S.camera.shake < 0.3) S.camera.shake = 0; }
+    const follow = isWatcher() ? 14 : 40;
+    const k = 1 - Math.exp(-dt * follow);
+    S.camera.x += (tx - S.camera.x) * k;
+    S.camera.y += (ty - S.camera.y) * k;
+    if (S.camera.shake > 0) {
+        S.camera.shake *= Math.exp(-dt * 9);
+        if (S.camera.shake < 0.3) S.camera.shake = 0;
+    }
 }
 
 function castRay(ox, oy, angle, maxDist, walls) {
@@ -72,10 +79,22 @@ function rayPoly(ox, oy, a0, a1, n, maxDist, walls) {
 function hasLOS(a, b) {
     if (!a || !b) return false;
     if ((a.floor || 1) !== (b.floor || 1)) return false;
-    const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 10);
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const d = Math.hypot(dx, dy);
+    if (d === 0) return true;
+    const minX = Math.min(a.x, b.x), maxX = Math.max(a.x, b.x);
+    const minY = Math.min(a.y, b.y), maxY = Math.max(a.y, b.y);
+    const walls = [];
+    for (const w of S.map.walls) {
+        if ((w.floor || 1) !== (a.floor || 1)) continue;
+        if (w.x > maxX || w.x + w.w < minX || w.y > maxY || w.y + w.h < minY) continue;
+        walls.push(w);
+    }
+    if (!walls.length) return true;
+    const steps = Math.ceil(d / 12);
     for (let i = 1; i < steps; i++) {
-        const t = i / steps, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
-        for (const w of S.map.walls) { if ((w.floor || 1) !== (a.floor || 1)) continue; if (x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h) return false; }
+        const t = i / steps, x = a.x + dx * t, y = a.y + dy * t;
+        for (const w of walls) if (x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h) return false;
     }
     return true;
 }
@@ -304,7 +323,13 @@ function drawInfectionBanner() {
 
 export function start() { requestAnimationFrame(frame); }
 
-function frame() {
+function frame(now) {
+    if (!lastFrame) lastFrame = now;
+    let dt = (now - lastFrame) / 1000;
+    lastFrame = now;
+    if (!(dt > 0)) dt = 0.016;
+    if (dt > 0.1) dt = 0.1;
+
     const m = me();
     const myFloor = m ? (m.floor || 1) : 1;
     const watch = isWatcher();
@@ -315,7 +340,7 @@ function frame() {
         ctx.fillText('ПОДКЛЮЧЕНИЕ К СЕРВЕРУ ИНСТИТУТА...', S.VIEW_W / 2, S.VIEW_H / 2);
         requestAnimationFrame(frame); return;
     }
-    if (m) updateCamera(m);
+    if (m) updateCamera(m, dt);
     const shX = S.camera.shake ? (Math.random() - 0.5) * S.camera.shake : 0;
     const shY = S.camera.shake ? (Math.random() - 0.5) * S.camera.shake : 0;
     ctx.save(); ctx.translate(-S.camera.x + shX, -S.camera.y + shY);
