@@ -1,5 +1,5 @@
 {
-  "name": "furry-horror-game",
+  "name": "local-horror-game",
   "version": "1.0.2",
   "description": "Асимметричный хоррор",
   "main": "server.js",
