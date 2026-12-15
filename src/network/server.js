@@ -7,8 +7,16 @@ const os = require('os');
 function createServer() {
     const app = express();
     const server = http.createServer(app);
-    const io = new Server(server, { pingTimeout: 60000, pingInterval: 25000 });
-    app.use(express.static(path.join(__dirname, '../../public')));
+    const io = new Server(server, {
+        transports: ['websocket'],
+        perMessageDeflate: false,
+        httpCompression: false,
+        pingInterval: 10000,
+        pingTimeout: 20000,
+        connectTimeout: 10000,
+        maxHttpBufferSize: 1e6
+    });
+    app.use(express.static(path.join(__dirname, '../../public'), { etag: false }));
     return { app, server, io };
 }
 

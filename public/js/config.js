@@ -1,7 +1,8 @@
-export const VERSION = '1.0.1';
+export const VERSION = '1.1.0';
 export const MINI_W = 200, MINI_H = 150;
 export const HIDE_RANGE = 90, CHECK_RANGE = 80, GATE_RANGE = 90;
 export const CHAT_LIFETIME = 8000;
+export const SELF_UNHOOK_CHANCE = 0.10;
 
 export const CODE_TO_KEY = {
     'KeyW': 'w', 'KeyA': 'a', 'KeyS': 's', 'KeyD': 'd',
@@ -14,4 +15,9 @@ export const MAPS_META = {
     campus: '🏛️ Институт МИТУ-МАСИ',
     dorm: '🛏️ Общежитие (5 эт.)',
     test: '🧪 Тестовая карта'
+};
+
+export const MODES_META = {
+    classic: { label: '🐾 Классика', hint: 'Жертва крюка становится фурри и охотится вместе с маньяком.' },
+    infection: { label: '☣️ Заражение', hint: 'Убитый студент выбывает в наблюдатели. Маньяк может добить лежачего ударом.' }
 };

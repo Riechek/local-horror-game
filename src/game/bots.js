@@ -9,12 +9,14 @@ const MANIAC_VIEW = 520;
 const CONE_DOT = 0.25;
 const CLOSE_DIST = 80;
 
+function clearGridCache() { gridCache.clear(); }
+
 function addBot(players, role, maniacClass, studentClass) {
     if (Object.keys(players).length >= C.BOT_MAX_PLAYERS) return null;
     const n = ++botCounter;
     const id = 'bot_' + n;
     const p = {
-        id, isBot: true, wantsSpectate: false,
+        id, isBot: true, wantsSpectate: false, infected: false,
         x: 150, y: 150, floor: 1, angle: 0,
         role: role === 'maniac' ? 'maniac' : 'student',
         name: (role === 'maniac' ? '🤖 Бот-маньяк ' : '🤖 Бот-студент ') + n,
@@ -23,7 +25,8 @@ function addBot(players, role, maniacClass, studentClass) {
         maniacClass: maniacClass || 'furry', studentClass: studentClass || 'botan',
         abilityCooldown: 0, spectateTargetId: null,
         botPath: null, botPathIdx: 0, botPathGoal: null, botPathUntil: 0,
-        botHookCd: 0, botWp: 0, botWpUntil: 0, botIdle: 0, botLastSeen: null
+        botHookCd: 0, botWp: 0, botWpUntil: 0, botIdle: 0, botLastSeen: null,
+        botGenPick: null, botGenUntil: 0
     };
     ensureStats(p);
     if (p.role === 'maniac') applyManiacClass(p); else resetStudentState(p);
@@ -174,7 +177,7 @@ function nav(p, tx, ty, tf, map, key, now, io) {
 }
 const dist = (a, x, y) => Math.hypot(a.x - x, a.y - y);
 
-function patrol(p, map, key, now, io) {
+function patrol(p, players, map, key, now, io, mode) {
     const pts = patrolPoints(map);
     if (!pts.length) return;
     if (p.botWp >= pts.length) p.botWp = 0;
@@ -186,9 +189,8 @@ function patrol(p, map, key, now, io) {
     }
     nav(p, wp.x, wp.y, wp.floor, map, key, now, io);
     const nearOcc = map.lockers.find(l => l.occupiedBy && (l.floor || 1) === (p.floor || 1) && dist(p, l.x + l.w / 2, l.y + l.h / 2) < C.CHECK_RANGE);
-    if (nearOcc) maniacInteract(p, playersRef, map, io);
+    if (nearOcc) maniacInteract(p, players, map, io, mode);
 }
-let playersRef = {};
 
 function canSee(p, t, map) {
     if ((t.floor || 1) !== (p.floor || 1)) return false;
@@ -201,10 +203,25 @@ function canSee(p, t, map) {
     return (dx * fx + dy * fy) > CONE_DOT;
 }
 
+function pickGen(p, gens, now) {
+    if (p.botGenPick !== null && now < (p.botGenUntil || 0) && gens.some(g => g.id === p.botGenPick)) {
+        return gens.find(g => g.id === p.botGenPick);
+    }
+    let best = null, bestScore = Infinity;
+    for (const g of gens) {
+        const floorPenalty = ((g.floor || 1) === (p.floor || 1)) ? 0 : 10000;
+        const score = floorPenalty + dist(p, g.x, g.y) + Math.random() * 450;
+        if (score < bestScore) { bestScore = score; best = g; }
+    }
+    p.botGenPick = best ? best.id : null;
+    p.botGenUntil = now + 4000;
+    return best;
+}
+
 function botThink(p, players, state, io, now) {
-    playersRef = players;
     const map = state.currentMap;
     const key = state.currentMapKey;
+    const mode = state.mode || C.DEFAULT_MODE;
     p.keys = {};
     if (p.role === 'student') {
         if (p.healthState === 'hooked') { p.keys = { e: true }; return; }
@@ -243,12 +260,11 @@ function botThink(p, players, state, io, now) {
             return;
         }
         const gens = map.generators.filter(g => !g.fixed);
-        gens.sort((a, b) => (((a.floor || 1) === (p.floor || 1) ? 0 : 10000) + dist(p, a.x, a.y)) - (((b.floor || 1) === (p.floor || 1) ? 0 : 10000) + dist(p, b.x, b.y)));
-        const g = gens[0];
+        const g = gens.length ? pickGen(p, gens, now) : null;
         if (g) {
             nav(p, g.x + g.w / 2, g.y + g.h / 2, g.floor || 1, map, key, now, io);
             if ((g.floor || 1) === (p.floor || 1) && dist(p, g.x + g.w / 2, g.y + g.h / 2) < C.REPAIR_RANGE) p.keys.e = true;
-        } else patrol(p, map, key, now, io);
+        } else patrol(p, players, map, key, now, io, mode);
         return;
     }
     if (p.role === 'maniac') {
@@ -261,13 +277,21 @@ function botThink(p, players, state, io, now) {
             const hook = map.hooks.find(h => !h.victimId && (h.floor || 1) === (p.floor || 1));
             if (hook) {
                 nav(p, hook.x, hook.y, p.floor, map, key, now, io);
-                if (dist(p, hook.x, hook.y) < C.INTERACT_RANGE) { maniacInteract(p, players, map, io); if (!p.carryingId) p.botHookCd = now + 5000; }
+                if (dist(p, hook.x, hook.y) < C.INTERACT_RANGE) { maniacInteract(p, players, map, io, mode); if (!p.carryingId) p.botHookCd = now + 5000; }
             }
             return;
         }
-        if (p.botHookCd && now < p.botHookCd) { patrol(p, map, key, now, io); return; }
+        if (p.botHookCd && now < p.botHookCd) { patrol(p, players, map, key, now, io, mode); return; }
         const dying = Object.values(players).find(o => o.role === 'student' && o.healthState === 'dying' && !o.offline && (o.floor || 1) === (p.floor || 1));
-        if (dying && dist(p, dying.x, dying.y) < C.INTERACT_RANGE) { maniacInteract(p, players, map, io); return; }
+        if (dying && dist(p, dying.x, dying.y) < C.INTERACT_RANGE) {
+            if (mode === 'infection') {
+                p.angle = Math.atan2(dying.y - p.y, dying.x - p.x);
+                performAttack(p, players, map, io, now, mode);
+            } else {
+                maniacInteract(p, players, map, io, mode);
+            }
+            return;
+        }
         const targets = Object.values(players).filter(o => o.role === 'student' && !o.offline && o.healthState !== 'hooked' && o.healthState !== 'carried' && !o.hiding && canSee(p, o, map));
         targets.sort((a, b) => dist(p, a.x, a.y) - dist(p, b.x, b.y));
         const t = targets[0];
@@ -275,7 +299,7 @@ function botThink(p, players, state, io, now) {
             p.botLastSeen = { x: t.x, y: t.y, floor: t.floor || 1, until: now + 3000 };
             nav(p, t.x, t.y, t.floor || 1, map, key, now, io);
             p.angle = Math.atan2(t.y - p.y, t.x - p.x);
-            if (dist(p, t.x, t.y) < C.ATTACK_RANGE * 0.95) performAttack(p, players, map, io, now);
+            if (dist(p, t.x, t.y) < C.ATTACK_RANGE * 0.95) performAttack(p, players, map, io, now, mode);
             return;
         }
         if (p.botLastSeen && now < p.botLastSeen.until) {
@@ -284,8 +308,8 @@ function botThink(p, players, state, io, now) {
             return;
         }
         p.botLastSeen = null;
-        patrol(p, map, key, now, io);
+        patrol(p, players, map, key, now, io, mode);
     }
 }
 
-module.exports = { addBot, removeBot, botThink };
+module.exports = { addBot, removeBot, botThink, clearGridCache };

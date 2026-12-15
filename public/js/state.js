@@ -1,8 +1,9 @@
 export const S = {
     socket: null, myId: null, joinedName: null, version: null,
-    players: {}, map: null,
+    players: {}, raw: {}, map: null,
     generators: [], lockers: [], hooks: [], traps: [], gates: [],
     gatesPowered: false, camping: { active: false },
+    mode: 'classic', selfUnhookChance: 0.10,
     MAP_W: 2400, MAP_H: 1800,
     gameState: 'lobby', hostId: null, currentMapKey: 'campus',
     maniacClasses: {}, studentClasses: {},
@@ -11,7 +12,6 @@ export const S = {
     pressed: new Set(),
     deanVisionActive: false, deanVisionTimer: 0,
     isAdmin: false, adminWallhack: false, spectateName: '',
-    showBotPaths: true,
     particles: [], bloodDecals: [], slashes: [], chatHistory: [],
     skillPending: null, scoreboard: null,
     flashMsg: '', flashT: 0,
@@ -23,3 +23,5 @@ export const S = {
 export function me() { return S.players[S.myId]; }
 export function flash(m) { S.flashMsg = m; S.flashT = 140; }
 export function isWatcher() { const m = me(); return !!(m && (m.role === 'spectator' || m.role === 'escaped')); }
+export function isInfection() { return S.mode === 'infection'; }
+export function unhookPct() { return Math.round((S.selfUnhookChance || 0.10) * 100); }

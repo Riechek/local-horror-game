@@ -1,9 +1,10 @@
-import { S, me, flash } from './state.js';
+import { S, me, flash, unhookPct } from './state.js';
 import { el } from './dom.js';
-import { MAPS_META, CHAT_LIFETIME, VERSION } from './config.js';
+import { MAPS_META, CHAT_LIFETIME, VERSION, MODES_META } from './config.js';
 
 let versionBadge = null;
 let botBar = null;
+let modeBar = null;
 
 export function init() {
     el.joinBtn.addEventListener('click', join);
@@ -16,6 +17,10 @@ export function init() {
     document.body.appendChild(versionBadge);
     updateVersionBadge();
 
+    modeBar = document.createElement('div');
+    modeBar.style.cssText = 'display:flex; gap:10px; justify-content:center; flex-wrap:wrap; align-items:center; margin:10px 0 4px;';
+    el.lobby.insertBefore(modeBar, el.mapSelect);
+
     botBar = document.createElement('div');
     botBar.style.cssText = 'display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin:10px 0;';
     el.lobby.insertBefore(botBar, el.playerList);
@@ -23,6 +28,7 @@ export function init() {
     window.setRole = (t, r) => S.socket.emit('assignRole', { targetId: t, role: r });
     window.setManiacClass = (t, c) => S.socket.emit('setManiacClass', { targetId: t, maniacClass: c });
     window.setStudentClass = c => S.socket.emit('setStudentClass', { studentClass: c });
+    window.setMode = m => S.socket.emit('setMode', m);
     window.transferHost = t => { if (confirm('Передать права хоста этому игроку?')) S.socket.emit('transferHost', t); };
     window.kickPlayer = t => { if (confirm('Кикнуть этого игрока из комнаты?')) S.socket.emit('kickPlayer', t); };
     window.removeBot = id => S.socket.emit('removeBot', id);
@@ -59,11 +65,39 @@ export function updateMapSelect() {
     }
 }
 
-function roleLabel(r) { return r === 'maniac' ? '🐺 МАНЬЯК' : r === 'furry' ? '🐾 ФУРРИ' : r === 'spectator' ? '👁️ ЗРИТЕЛЬ' : r === 'escaped' ? '🏃 СБЕЖАЛ' : '🎒 Студент'; }
+function roleLabel(p) {
+    const r = typeof p === 'string' ? p : p.role;
+    const infected = typeof p === 'object' && p.infected;
+    if (infected) return '☣️ ЗАРАЖЁН';
+    return r === 'maniac' ? '🐺 МАНЬЯК' : r === 'furry' ? '🐾 ФУРРИ' : r === 'spectator' ? '👁️ ЗРИТЕЛЬ' : r === 'escaped' ? '🏃 СБЕЖАЛ' : '🎒 Студент';
+}
+
+function updateModeBar(iAmHost) {
+    if (!modeBar) return;
+    modeBar.innerHTML = '';
+    const title = document.createElement('div');
+    title.style.cssText = 'width:100%; text-align:center; font-size:13px; color:#94a3b8; text-transform:uppercase; letter-spacing:1px; margin-bottom:2px;';
+    title.textContent = '🎮 Режим раунда';
+    modeBar.appendChild(title);
+    for (const [key, meta] of Object.entries(MODES_META)) {
+        const btn = document.createElement('button');
+        const active = S.mode === key;
+        btn.textContent = meta.label;
+        btn.title = meta.hint;
+        btn.style.cssText = `padding:10px 18px; font-size:15px; border-radius:8px; border:2px solid ${active ? (key === 'infection' ? '#2ed573' : '#f1c40f') : 'transparent'}; background:${active ? (key === 'infection' ? 'rgba(46,213,115,0.18)' : 'rgba(241,196,15,0.18)') : '#1e293b'}; color:#f8fafc; cursor:${iAmHost ? 'pointer' : 'not-allowed'}; opacity:${iAmHost ? 1 : 0.55};`;
+        if (iAmHost) btn.onclick = () => window.setMode(key);
+        modeBar.appendChild(btn);
+    }
+    const hint = document.createElement('div');
+    hint.style.cssText = 'width:100%; text-align:center; font-size:12px; color:#64748b; margin-top:4px;';
+    hint.textContent = (MODES_META[S.mode] || MODES_META.classic).hint + ` · Шанс само-снятия: ${unhookPct()}%`;
+    modeBar.appendChild(hint);
+}
 
 export function updateLobby() {
     el.playerList.innerHTML = '';
     const iAmHost = S.myId === S.hostId;
+    updateModeBar(iAmHost);
     if (botBar) {
         botBar.innerHTML = '';
         if (iAmHost) {
@@ -77,8 +111,8 @@ export function updateLobby() {
         const row = document.createElement('div');
         row.className = 'player-row';
         const isMe = id === S.myId;
-        row.style.background = p.role === 'maniac' ? 'rgba(255,71,87,0.16)' : p.role === 'furry' ? 'rgba(255,165,2,0.16)' : (p.role === 'spectator' || p.role === 'escaped') ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.65)';
-        let html = `<div><span class="name" style="color:${p.color}">${p.name}${isMe ? ' (ты)' : ''}${p.isHost ? ' 👑' : ''}</span> <span class="role">${roleLabel(p.role)}</span></div><div>`;
+        row.style.background = p.infected ? 'rgba(46,213,115,0.14)' : p.role === 'maniac' ? 'rgba(255,71,87,0.16)' : p.role === 'furry' ? 'rgba(255,165,2,0.16)' : (p.role === 'spectator' || p.role === 'escaped') ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.65)';
+        let html = `<div><span class="name" style="color:${p.color}">${p.name}${isMe ? ' (ты)' : ''}${p.isHost ? ' 👑' : ''}</span> <span class="role">${roleLabel(p)}</span></div><div>`;
         if (p.role === 'maniac') {
             html += '<div class="class-select">';
             for (const [key, cls] of Object.entries(S.maniacClasses)) html += `<button class="class-btn${p.maniacClass === key ? ' selected' : ''}" onclick="setManiacClass('${id}','${key}')" title="${cls.desc}">${cls.name}</button>`;
@@ -104,17 +138,18 @@ export function updateLobby() {
         el.playerList.appendChild(row);
     }
     el.startBtn.style.display = iAmHost ? 'inline-block' : 'none';
-    el.hostHint.innerText = !S.hostId ? 'Нет хоста' : iAmHost ? 'Ты хост — настрой роли, добавь ботов и жми Старт' : 'Ждём хоста...';
+    el.hostHint.innerText = !S.hostId ? 'Нет хоста' : iAmHost ? 'Ты хост — выбери режим, карту, роли и жми Старт' : 'Ждём хоста...';
     updateMapSelect();
 }
 
 export function updateRole() {
     const p = me(); if (!p) return;
-    let label = { maniac: '🐺 Маньяк', student: '🎒 Студент', furry: '🐾 Фурри', spectator: '👁️ Зритель', escaped: '🏃 Сбежал' }[p.role];
+    let label = roleLabel(p);
     if (p.role === 'maniac' && S.maniacClasses[p.maniacClass]) label += ' (' + S.maniacClasses[p.maniacClass].name + ')';
     if (p.role === 'student' && S.studentClasses[p.studentClass]) label += ' (' + S.studentClasses[p.studentClass].name + ')';
-    el.roleDisplay.innerText = `${p.name} | ${label}`;
-    el.roleDisplay.style.color = p.role === 'maniac' ? '#ff4757' : p.role === 'furry' ? '#ffa502' : (p.role === 'spectator' || p.role === 'escaped') ? '#94a3b8' : '#2ed573';
+    const modeTag = S.mode === 'infection' ? '☣️' : '🐾';
+    el.roleDisplay.innerText = `${modeTag} ${p.name} | ${label}`;
+    el.roleDisplay.style.color = p.infected ? '#2ed573' : p.role === 'maniac' ? '#ff4757' : p.role === 'furry' ? '#ffa502' : (p.role === 'spectator' || p.role === 'escaped') ? '#94a3b8' : '#2ed573';
 }
 
 export function renderChat() {
@@ -145,14 +180,14 @@ export function renderAdminPlayers() {
         row.innerHTML = `
             <div style="display:flex; justify-content:space-between; font-size:13px;">
                 <b style="color:${p.color}">${p.name} ${id === S.myId ? '(ты)' : ''} ${p.isHost ? '👑' : ''}</b>
-                <span>${p.role} | ${p.floor || 1} эт. | ${p.healthState || 'ok'}</span>
+                <span>${roleLabel(p)} | ${p.floor || 1} эт. | ${p.healthState || 'ok'}</span>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:5px;">
                 <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('tpToPlayer','${id}')">🌀 К нему</button>
                 <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('tpPlayerToMe','${id}')">🧲 Ко мне</button>
                 <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('healPlayer','${id}')">🩹 Вылечить</button>
                 <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('downPlayer','${id}')">💀 Повалить</button>
-                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('convertPlayer','${id}')">🐾 В фурри</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('convertPlayer','${id}')">${S.mode === 'infection' ? '☣️ Заразить' : '🐾 В фурри'}</button>
                 <button style="padding:4px 8px; font-size:11px; background:#64748b;" onclick="adminCmd('setRoleNow','${id}','spectator')">👁️ Зритель</button>
                 <button style="padding:4px 8px; font-size:11px; background:#d97706;" onclick="adminCmd('transferHost','${id}')">👑 Хост</button>
                 ${id !== S.myId ? `<button style="padding:4px 8px; font-size:11px; background:#b91c1c;" onclick="adminCmd('kick','${id}')">🚫 Кик</button>` : ''}
@@ -163,10 +198,12 @@ export function renderAdminPlayers() {
 
 export function buildScoreboardHTML(sb) {
     if (!sb || !sb.rows || !sb.rows.length) return '';
+    const infection = sb.mode === 'infection';
     const head = `<tr style="color:#94a3b8; font-size:11px; text-transform:uppercase;">
         <th style="text-align:left; padding:4px 8px;">Игрок</th><th style="padding:4px 6px;">Роль</th>
         <th style="padding:4px 6px;">Гены</th><th style="padding:4px 6px;">Леч</th><th style="padding:4px 6px;">Снят</th>
         <th style="padding:4px 6px;">Сам-снят</th><th style="padding:4px 6px;">Побег</th><th style="padding:4px 6px;">Крюки</th>
+        ${infection ? '<th style="padding:4px 6px;">Заразил</th>' : ''}
         <th style="padding:4px 6px;" title="Сколько раз маньяк повалил студента">Повалено</th>
         <th style="padding:4px 6px;">QTE 🎯/💥</th><th style="padding:4px 6px;">Очки</th></tr>`;
     const body = sb.rows.map(r => {
@@ -174,16 +211,17 @@ export function buildScoreboardHTML(sb) {
         const mvp = r.name === sb.mvp;
         return `<tr style="${mvp ? 'background:rgba(241,196,15,0.15);' : ''} border-top:1px solid rgba(148,163,184,0.15);">
             <td style="text-align:left; padding:5px 8px; color:${r.color}; font-weight:bold;">${mvp ? '👑 ' : ''}${escapeHtml(r.name)}</td>
-            <td style="padding:5px 6px; font-size:11px;">${roleLabel(r.role)}</td>
+            <td style="padding:5px 6px; font-size:11px;">${roleLabel(r)}</td>
             <td style="padding:5px 6px;">${s.gens || 0}</td><td style="padding:5px 6px;">${s.heals || 0}</td>
             <td style="padding:5px 6px;">${s.unhooks || 0}</td><td style="padding:5px 6px;">${s.selfUnhooks || 0}</td>
             <td style="padding:5px 6px;">${s.escapes || 0}</td><td style="padding:5px 6px;">${s.hooks || 0}</td>
+            ${infection ? `<td style="padding:5px 6px; color:#2ed573; font-weight:bold;">${s.kills || 0}</td>` : ''}
             <td style="padding:5px 6px;">${s.downs || 0}</td>
             <td style="padding:5px 6px;">${s.skillGreat || 0}/${s.skillMiss || 0}</td>
             <td style="padding:5px 6px; color:#f1c40f; font-weight:bold;">${r.score}</td></tr>`;
     }).join('');
-    return `<div style="margin-top:20px; max-width:820px; width:94%; overflow-x:auto;">
-        <div style="color:#f1c40f; font-size:14px; letter-spacing:2px; margin-bottom:6px;">📊 ИТОГИ РАУНДА ${sb.mvp ? `· MVP: ${escapeHtml(sb.mvp)}` : ''}</div>
+    return `<div style="margin-top:20px; max-width:860px; width:94%; overflow-x:auto;">
+        <div style="color:#f1c40f; font-size:14px; letter-spacing:2px; margin-bottom:6px;">📊 ИТОГИ РАУНДА · ${infection ? '☣️ ЗАРАЖЕНИЕ' : '🐾 КЛАССИКА'} ${sb.mvp ? `· MVP: ${escapeHtml(sb.mvp)}` : ''}</div>
         <table style="width:100%; border-collapse:collapse; background:rgba(10,14,23,0.85); border:1px solid rgba(148,163,184,0.25); border-radius:8px; font-size:13px; text-align:center;">${head}${body}</table>
     </div>`;
 }

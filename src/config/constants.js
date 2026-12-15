@@ -1,5 +1,5 @@
 module.exports = {
-    VERSION: '1.0.1',
+    VERSION: '1.1.0',
     PLAYER_R: 13,
     ATTACK_RANGE: 68,
     REPAIR_RANGE: 75,
@@ -23,7 +23,7 @@ module.exports = {
     GATE_RANGE: 90,
     GATE_RATE: 0.6,
     SELF_UNHOOK_RATE: 1.6,
-    SELF_UNHOOK_CHANCE: 0.25,
+    SELF_UNHOOK_CHANCE: 0.10,
     SELF_UNHOOK_MAX: 3,
     SELF_UNHOOK_FAIL_PENALTY: 6000,
     CAMP_RADIUS: 180,
@@ -31,5 +31,6 @@ module.exports = {
     SAFE_SPAWN_DIST: 420,
     LOCKER_CHECK_MIN: 3000,
     LOCKER_CHECK_MAX: 3000,
-    LOCKER_CHECK_COOLDOWN: 2500
+    LOCKER_CHECK_COOLDOWN: 2500,
+    DEFAULT_MODE: 'classic'
 };

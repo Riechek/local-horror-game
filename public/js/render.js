@@ -1,4 +1,4 @@
-import { S, me, isWatcher } from './state.js';
+import { S, me, isWatcher, unhookPct } from './state.js';
 import { canvas, ctx, minimap, mctx } from './dom.js';
 import { MINI_W, MINI_H, HIDE_RANGE, CHECK_RANGE, GATE_RANGE } from './config.js';
 import { spawnSpark } from './ui.js';
@@ -146,6 +146,7 @@ function drawCharacter(p, isMe, m, myFloor) {
         aura.addColorStop(0, 'rgba(255,71,87,0.45)'); aura.addColorStop(1, 'rgba(255,71,87,0)');
         ctx.fillStyle = aura; ctx.beginPath(); ctx.arc(0, 0, pulse + 12, 0, Math.PI * 2); ctx.fill();
     } else if (p.role === 'furry') { ctx.strokeStyle = 'rgba(255,165,2,0.7)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.stroke(); }
+    else if (p.infected) { ctx.strokeStyle = 'rgba(46,213,115,0.75)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.stroke(); }
     else if (m && m.role === 'student' && !isMe) { ctx.strokeStyle = 'rgba(46,213,115,0.55)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.stroke(); }
     ctx.save(); ctx.rotate(angle);
     if (dying) {
@@ -170,19 +171,20 @@ function drawCharacter(p, isMe, m, myFloor) {
         ctx.fillStyle = p.role === 'maniac' ? '#ff4757' : '#f8fafc';
         ctx.beginPath(); ctx.arc(2, 0, 10, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = '#0a0d14'; ctx.lineWidth = 1.8; ctx.stroke();
-        if (p.role === 'maniac' || p.role === 'furry') {
-            ctx.fillStyle = p.role === 'maniac' ? '#ff4757' : '#ffa502';
+        if (p.role === 'maniac' || p.role === 'furry' || p.infected) {
+            ctx.fillStyle = p.role === 'maniac' ? '#ff4757' : p.infected ? '#2ed573' : '#ffa502';
             ctx.beginPath();
             ctx.moveTo(-2, -7); ctx.lineTo(-9, -15); ctx.lineTo(4, -9);
             ctx.moveTo(-2, 7); ctx.lineTo(-9, 15); ctx.lineTo(4, 9);
             ctx.fill();
-            ctx.fillStyle = '#fff200'; ctx.shadowColor = '#ff4757'; ctx.shadowBlur = 8;
+            ctx.fillStyle = p.infected ? '#7bed9f' : '#fff200'; ctx.shadowColor = p.infected ? '#2ed573' : '#ff4757'; ctx.shadowBlur = 8;
             ctx.beginPath(); ctx.arc(9, -3.5, 2, 0, Math.PI * 2); ctx.arc(9, 3.5, 2, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
         }
     }
     ctx.restore();
     let badge = '';
-    if (p.role === 'maniac') badge = '🐺';
+    if (p.infected) badge = '☣️';
+    else if (p.role === 'maniac') badge = '🐺';
     else if (p.role === 'furry') badge = '🐾';
     else if (p.role === 'escaped') badge = '🏃';
     else if (hooked) badge = '🪝';
@@ -195,7 +197,7 @@ function drawCharacter(p, isMe, m, myFloor) {
     ctx.fillStyle = 'rgba(0,0,0,0.75)';
     const tw = ctx.measureText(label).width;
     ctx.fillRect(-tw / 2 - 4, -29, tw + 8, 15);
-    ctx.fillStyle = p.role === 'maniac' ? '#ff6b81' : '#f8fafc';
+    ctx.fillStyle = p.infected ? '#7bed9f' : p.role === 'maniac' ? '#ff6b81' : '#f8fafc';
     ctx.fillText(label, 0, -18);
     if (hooked) {
         const pct = Math.max(0, p.hookTimer / 45000);
@@ -206,7 +208,7 @@ function drawCharacter(p, isMe, m, myFloor) {
             ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(-24, 34, 48, 6);
             ctx.fillStyle = '#f1c40f'; ctx.fillRect(-23, 35, 46 * ((p.selfUnhookProgress || 0) / 100), 4);
             ctx.fillStyle = '#f1c40f'; ctx.font = 'bold 11px "Courier New", monospace';
-            ctx.fillText(`E: сняться (${p.selfAttempts || 0}/3, шанс 25%)`, 0, 52);
+            ctx.fillText(`E: сняться (${p.selfAttempts || 0}/3, шанс ${unhookPct()}%)`, 0, 52);
         }
     } else if (p.recoverProgress > 0) {
         ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(-24, 20, 48, 6);
@@ -288,6 +290,16 @@ function drawCamperAura(m, myFloor, shX, shY) {
     ctx.fillStyle = 'rgba(0,0,0,0.85)'; ctx.fillRect(man.x - tw / 2 - 5, man.y - 36, tw + 10, 17);
     ctx.fillStyle = '#ff6b81'; ctx.fillText(label, man.x, man.y - 23);
     ctx.restore();
+}
+
+function drawInfectionBanner() {
+    const alive = Object.values(S.players).filter(p => p.role === 'student' && !p.offline).length;
+    const infected = Object.values(S.players).filter(p => p.infected).length;
+    const W = 250, X = S.VIEW_W / 2 - W / 2;
+    ctx.fillStyle = 'rgba(10,14,23,0.82)'; ctx.fillRect(X, 15, W, 30);
+    ctx.strokeStyle = '#2ed573'; ctx.lineWidth = 1.5; ctx.strokeRect(X, 15, W, 30);
+    ctx.fillStyle = '#7bed9f'; ctx.font = 'bold 13px "Courier New", monospace'; ctx.textAlign = 'center';
+    ctx.fillText(`☣️ Живых: ${alive}   ·   Заражено: ${infected}`, S.VIEW_W / 2, 35);
 }
 
 export function start() { requestAnimationFrame(frame); }
@@ -466,14 +478,20 @@ function frame() {
         ctx.strokeStyle = theme.ind; ctx.lineWidth = 1.5; ctx.strokeRect(S.VIEW_W - 155, 15, 140, 36);
         ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 14px "Courier New", monospace'; ctx.textAlign = 'center';
         ctx.fillText(`🏢 ${myFloor}/${maxFloor()} ЭТАЖ`, S.VIEW_W - 85, 38);
+        if (S.mode === 'infection') drawInfectionBanner();
     }
     if (S.gameState === 'playing') {
         ctx.fillStyle = '#94a3b8'; ctx.font = '12px "Courier New", monospace'; ctx.textAlign = 'left';
         if (watch) {
-            ctx.fillText(`ЗРИТЕЛЬ: SPACE/ЛКМ — следить | C/ПКМ или WASD — полёт | 1-${maxFloor()} — этаж`, 15, S.VIEW_H - 16);
+            const tag = m && m.infected ? '☣️ ЗАРАЖЁН' : 'ЗРИТЕЛЬ';
+            ctx.fillText(`${tag}: SPACE/ЛКМ — следить | C/ПКМ или WASD — полёт | 1-${maxFloor()} — этаж`, 15, S.VIEW_H - 16);
             if (S.spectateName) { ctx.fillStyle = '#f1c40f'; ctx.font = 'bold 14px "Courier New", monospace'; ctx.fillText(`👁️ Слежка: ${S.spectateName}`, 15, S.VIEW_H - 42); }
-        } else if (m && m.role === 'maniac') ctx.fillText('ЛКМ — удар | E — поднять / крюк / шкаф (3с) | F — способность', 15, S.VIEW_H - 16);
-        else if (m && m.healthState === 'hooked') ctx.fillText('🪝 E (зажать) — попытка сняться с крюка (шанс 25%, 3 попытки)', 15, S.VIEW_H - 16);
+        } else if (m && m.role === 'maniac') {
+            ctx.fillText(S.mode === 'infection'
+                ? 'ЛКМ — удар (добивает лежачего) | E — крюк / шкаф (3с) | F — способность'
+                : 'ЛКМ — удар | E — поднять / крюк / шкаф (3с) | F — способность', 15, S.VIEW_H - 16);
+        }
+        else if (m && m.healthState === 'hooked') ctx.fillText(`🪝 E (зажать) — попытка сняться с крюка (шанс ${unhookPct()}%, 3 попытки)`, 15, S.VIEW_H - 16);
         else if (S.gatesPowered) ctx.fillText('🚪 ВОРОТА ЗАПИТАНЫ! Добеги до ворот (1 этаж) и удержи E, затем беги внутрь!', 15, S.VIEW_H - 16);
         else ctx.fillText('WASD — бег | E (зажать) — чинить / спасать | Q — шкаф | SPACE — skill check | Enter — чат', 15, S.VIEW_H - 16);
         const fixed = S.generators.filter(g => g.fixed).length;
@@ -496,6 +514,11 @@ function frame() {
         ctx.fillText('ПЕРЕПОДКЛЮЧЕНИЕ К РАУНДУ...', S.VIEW_W / 2, S.VIEW_H / 2);
     }
     if (m && m.hiding) { ctx.fillStyle = '#2ed573'; ctx.font = 'bold 18px "Courier New", monospace'; ctx.textAlign = 'center'; ctx.fillText('🙈 ТЫ В ШКАФЧИКЕ (НАЖМИ Q ЧТОБЫ ВЫЙТИ)', S.VIEW_W / 2, 75); }
+    if (m && m.infected && S.gameState === 'playing') {
+        ctx.fillStyle = 'rgba(46,213,115,0.14)'; ctx.fillRect(0, 0, S.VIEW_W, S.VIEW_H);
+        ctx.fillStyle = '#7bed9f'; ctx.font = 'bold 20px "Courier New", monospace'; ctx.textAlign = 'center';
+        ctx.fillText('☣️ ТЫ ЗАРАЖЁН — НАБЛЮДАЕШЬ ЗА РАУНДОМ', S.VIEW_W / 2, S.VIEW_H - 96);
+    }
     if (S.deanVisionActive) { ctx.fillStyle = 'rgba(255,71,87,0.25)'; ctx.fillRect(0, 0, S.VIEW_W, 48); ctx.fillStyle = '#fff'; ctx.font = 'bold 18px "Courier New", monospace'; ctx.textAlign = 'center'; ctx.fillText(`👁️ РЕНТГЕН ДЕКАНА: ${Math.ceil(S.deanVisionTimer / 1000)}с`, S.VIEW_W / 2, 32); }
     if (S.gameState === 'playing' && m && m.role === 'student' && m.healthState !== 'hooked') drawSkillCheck();
     if (S.flashT > 0) { ctx.fillStyle = `rgba(255,195,18,${Math.min(1, S.flashT / 35)})`; ctx.font = 'bold 20px "Courier New", monospace'; ctx.textAlign = 'center'; ctx.fillText(S.flashMsg, S.VIEW_W / 2, 110); S.flashT--; }

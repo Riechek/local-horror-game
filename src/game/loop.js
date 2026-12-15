@@ -1,5 +1,5 @@
 const { STUDENT_CLASSES } = require('./classes');
-const { collides, convertToFurry, checkWin, ensureStats, escapePlayer, finishLockerCheck } = require('./logic');
+const { collides, checkWin, ensureStats, escapePlayer, finishLockerCheck, eliminate } = require('./logic');
 const { botThink } = require('./bots');
 const C = require('../config/constants');
 
@@ -19,9 +19,27 @@ function applySkill(p, gen, quality, io) {
     p.skill = null;
 }
 
+function slimPlayer(p) {
+    return {
+        id: p.id, name: p.name, color: p.color, role: p.role,
+        isBot: !!p.isBot, isHost: !!p.isHost, infected: !!p.infected,
+        x: p.x, y: p.y, floor: p.floor, angle: p.angle,
+        healthState: p.healthState, hiding: !!p.hiding,
+        hookId: p.hookId === undefined ? null : p.hookId,
+        carriedBy: p.carriedBy || null, carryingId: p.carryingId || null,
+        speed: p.speed, baseSpeed: p.baseSpeed,
+        hookTimer: p.hookTimer, selfUnhookProgress: p.selfUnhookProgress || 0, selfAttempts: p.selfAttempts || 0,
+        unhookProgress: p.unhookProgress || 0, recoverProgress: p.recoverProgress || 0,
+        spectateTargetId: p.spectateTargetId || null,
+        maniacClass: p.maniacClass, studentClass: p.studentClass,
+        checking: p.checking ? { start: p.checking.start, duration: p.checking.duration } : null
+    };
+}
+
 function gameTick(players, traps, state, io, endGame) {
     const now = Date.now();
     const map = state.currentMap;
+    const mode = state.mode || C.DEFAULT_MODE;
     const maniac = Object.values(players).find(p => p.role === 'maniac' && !p.offline);
 
     for (const id in players) {
@@ -80,7 +98,7 @@ function gameTick(players, traps, state, io, endGame) {
                     }
                 }
             } else if (!p.keys || !p.keys['e']) p.selfUnhookProgress = Math.max(0, (p.selfUnhookProgress || 0) - 0.8);
-            if (p.hookTimer <= 0) convertToFurry(p, map, io);
+            if (p.hookTimer <= 0) eliminate(p, map, io, players, mode, maniac);
             continue;
         }
         if (p.role === 'student' && p.healthState === 'carried') {
@@ -173,7 +191,7 @@ function gameTick(players, traps, state, io, endGame) {
                     if (Math.hypot(p.x - gx, p.y - gy) < C.GATE_RANGE) {
                         gate.progress = Math.min(100, gate.progress + C.GATE_RATE);
                         didAction = true;
-                        if (gate.progress >= 100) { gate.open = true; io.emit('gateOpened', { id: gate.id }); }
+                        if (gate.progress >= 100 && !gate.open) { gate.open = true; io.emit('gateOpened', { id: gate.id }); }
                         break;
                     }
                 }
@@ -226,7 +244,12 @@ function gameTick(players, traps, state, io, endGame) {
     }
     state.camping = camping;
 
-    io.emit('state', { players, generators: map.generators, hooks: map.hooks, traps, gates: state.gates, gatesPowered: state.gatesPowered, camping });
+    const snap = {};
+    for (const id in players) snap[id] = slimPlayer(players[id]);
+    io.volatile.emit('state', {
+        players: snap, generators: map.generators, hooks: map.hooks, traps,
+        gates: state.gates, gatesPowered: state.gatesPowered, camping, mode
+    });
     checkWin(state.gameState, state, players, endGame);
 }
 
