@@ -1,5 +1,5 @@
 module.exports = {
-    VERSION: '1.1.0',
+    VERSION: '1.0.2',
     PLAYER_R: 13,
     ATTACK_RANGE: 68,
     REPAIR_RANGE: 75,
