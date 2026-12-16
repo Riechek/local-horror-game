@@ -3,7 +3,7 @@ export const S = {
     players: {}, raw: {}, map: null,
     generators: [], lockers: [], hooks: [], traps: [], gates: [],
     gatesPowered: false, camping: { active: false },
-    mode: 'classic', selfUnhookChance: 0.10,
+    mode: 'classic', selfUnhookChance: 0.10, execNeed: 4,
     MAP_W: 2400, MAP_H: 1800,
     gameState: 'lobby', hostId: null, currentMapKey: 'campus',
     maniacClasses: {}, studentClasses: {},
@@ -25,3 +25,4 @@ export function flash(m) { S.flashMsg = m; S.flashT = 140; }
 export function isWatcher() { const m = me(); return !!(m && (m.role === 'spectator' || m.role === 'escaped')); }
 export function isInfection() { return S.mode === 'infection'; }
 export function unhookPct() { return Math.round((S.selfUnhookChance || 0.10) * 100); }
+export function execNeed() { return S.execNeed || 4; }

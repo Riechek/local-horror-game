@@ -12,6 +12,7 @@ export function init() {
         S.version = d.version || S.version;
         S.mode = d.mode || 'classic';
         if (typeof d.selfUnhookChance === 'number') S.selfUnhookChance = d.selfUnhookChance;
+        if (typeof d.execNeed === 'number') S.execNeed = d.execNeed;
         S.map = d.map; S.MAP_W = d.map.w; S.MAP_H = d.map.h;
         S.generators = d.map.generators; S.lockers = d.map.lockers; S.hooks = d.map.hooks || [];
         S.gates = d.gates || d.map.gates || []; S.gatesPowered = !!d.gatesPowered; S.camping = d.camping || { active: false };
@@ -23,6 +24,7 @@ export function init() {
 
     s.on('newPlayer', p => { S.players[p.id] = p; ui.updateLobby(); });
     s.on('playerDisconnected', id => { delete S.players[id]; delete S.raw[id]; ui.updateLobby(); });
+
     s.on('state', d => {
         S.raw = d.players;
         if (d.mode) S.mode = d.mode;
@@ -30,17 +32,18 @@ export function init() {
             const r = d.players[id];
             const p = S.players[id];
             if (!p) S.players[id] = { ...r };
-            else { const { x, y, ...rest } = r; Object.assign(p, rest); }
+            else { const { x, y, angle, ...rest } = r; Object.assign(p, rest); }
         }
         for (const id in S.players) if (!d.players[id]) delete S.players[id];
         S.generators = d.generators; S.hooks = d.hooks || []; S.traps = d.traps || [];
         S.gates = d.gates || S.gates; S.gatesPowered = !!d.gatesPowered; S.camping = d.camping || { active: false };
         ui.updateRole();
     });
+
     s.on('lobbyUpdate', d => { S.players = d.players; S.raw = d.players; S.hostId = d.hostId; S.currentMapKey = d.mapKey; if (d.mode) S.mode = d.mode; ui.updateLobby(); });
     s.on('modeChanged', d => {
         S.mode = d.mode;
-        flash(d.mode === 'infection' ? '☣️ Режим: ЗАРАЖЕНИЕ — убитые уходят в наблюдатели' : '🐾 Режим: КЛАССИКА — жертвы становятся фурри');
+        flash(d.mode === 'classic' ? '🎓 КЛАССИКА — убитые выбывают в наблюдатели' : '☣️ ЗАРАЖЕНИЕ — убитые становятся фурри');
         ui.updateLobby();
     });
     s.on('mapChanged', d => {
@@ -65,16 +68,46 @@ export function init() {
     s.on('trapTriggered', d => { S.camera.shake = 12; flash(`⚠️ ${S.players[d.id]?.name || 'Студент'} попал в капкан!`); });
     s.on('deanVision', d => { S.deanVisionActive = true; S.deanVisionTimer = d.duration; S.camera.shake = 6; });
     s.on('abilityUsed', d => flash(`✨ ${d.name}`));
-    s.on('floorChanged', d => flash(`🪜 Переход на ${d.floor}-й этаж`));
+    s.on('floorChanged', d => {
+        const p = S.players[S.myId];
+        if (p) { p.floor = d.floor; if (typeof d.x === 'number') { p.x = d.x; p.y = d.y; } }
+        flash(`🪜 Переход на ${d.floor}-й этаж`);
+    });
     s.on('spectateFocus', d => { S.spectateName = d.name; flash(`👁️ Слежка за: ${d.name}`); });
     s.on('spectateFree', () => { S.spectateName = ''; flash('🕊️ Свободный полёт (WASD)'); });
     s.on('spectateInfo', () => { S.spectateName = ''; flash('👁️ Ты зритель: SPACE — следить, C/WASD — полёт, 1-5 — этаж'); });
-    s.on('infectedInfo', () => { S.spectateName = ''; flash('☣️ ТЫ ЗАРАЖЁН — теперь наблюдаешь за раундом'); });
+    s.on('eliminatedInfo', () => { S.spectateName = ''; flash('💀 ТЫ УБИТ — теперь наблюдаешь за раундом'); });
 
-    s.on('playerInfected', d => {
+    s.on('executionReady', d => {
+        const mine = d.id === S.myId;
+        flash(mine ? `☠️ КАЗНЬ ЗАРЯЖЕНА! [R] или удар по лежачему · зарядов: ${d.charges}` : `☠️ ${d.name} накопил казнь (${d.charges})`);
+        if (mine) { S.camera.shake = 8; if (window.SFX) window.SFX.chime([300, 420, 620, 900], 80, 0.32); }
+        else if (window.SFX) window.SFX.stinger();
+    });
+    s.on('executionUsed', d => {
+        ui.spawnBlood(d.x, d.y, d.floor, 52);
+        S.camera.shake = 22;
+        flash(`☠️ ${d.name} КАЗНИЛ ${d.victim}! Осталось зарядов: ${d.charges}`);
+        if (window.SFX) { window.SFX.scream(0); window.SFX.hit(0); window.SFX.lose(); }
+        ui.updateLobby();
+    });
+    s.on('executionBlocked', d => {
+        const need = d && d.need ? d.need : 4;
+        const prog = d && typeof d.progress === 'number' ? d.progress : 0;
+        flash(`⛔ Казнь не заряжена — повалено ${prog}/${need}`);
+        if (window.SFX) window.SFX.blip();
+    });
+    s.on('executionNoTarget', () => flash('⚠️ Рядом нет лежачей жертвы для казни'));
+
+    s.on('playerEliminated', d => {
         S.camera.shake = 16;
-        flash(`☣️ ${d.name} заражён и выбыл в наблюдатели!`);
-        if (window.SFX) { window.SFX.scream(0); window.SFX.converted(); }
+        flash(`💀 ${d.name} убит и выбыл в наблюдатели!`);
+        ui.updateLobby();
+    });
+    s.on('converted', d => {
+        S.camera.shake = 14;
+        flash(`☣️ ${d.name} заражён — теперь фурри и охотится!`);
+        if (window.SFX) window.SFX.converted();
         ui.updateLobby();
     });
 
@@ -102,18 +135,16 @@ export function init() {
         if (m && (m.floor || 1) === d.floor && Math.hypot(m.x - d.x, m.y - d.y) < 250) S.camera.shake = Math.max(S.camera.shake, 8);
     });
     s.on('playerHit', d => {
-        ui.spawnBlood(d.x, d.y, d.floor, d.state === 'dead' ? 40 : 26);
+        ui.spawnBlood(d.x, d.y, d.floor, 26);
         S.camera.shake = 16;
         if (d.state === 'injured') flash(`🩸 ${S.players[d.id]?.name || 'Студент'} ранен и ускорился!`);
         if (d.state === 'dying') flash(`💀 ${S.players[d.id]?.name || 'Студент'} при смерти!`);
-        if (d.state === 'dead') flash(`☠️ ${S.players[d.id]?.name || 'Студент'} добит!`);
     });
     s.on('playerCarried', d => flash(`🐺 Маньяк несёт ${d.name} на крюк!`));
     s.on('playerHooked', d => { S.camera.shake = 12; flash(`🪝 ${d.name} повешен на крюк (${d.hookCount}/3)!`); });
     s.on('playerUnhooked', d => flash(`❤️ ${d.rescuer} снял ${d.name} с крюка!`));
     s.on('playerHealed', d => flash(`🩹 ${d.name} вылечен!`));
     s.on('genFixed', d => { S.camera.shake = 10; flash(`⚡ Починено: ${d.name}!`); });
-    s.on('converted', d => { S.camera.shake = 14; flash(`🐾 ${d.name} обратился в фурри!`); });
 
     s.on('hostTransferred', d => flash(`👑 Новый хост: ${d.name}`));
     s.on('playerKickedMsg', d => flash(`🚫 Игрок ${d.name} кикнут из комнаты`));
@@ -141,12 +172,13 @@ export function init() {
         S.gates = d.gates || []; S.gatesPowered = !!d.gatesPowered; S.camping = { active: false };
         S.mode = d.mode || S.mode;
         if (typeof d.selfUnhookChance === 'number') S.selfUnhookChance = d.selfUnhookChance;
+        if (typeof d.execNeed === 'number') S.execNeed = d.execNeed;
         S.bloodDecals = []; S.particles = []; S.chatHistory = []; S.spectateName = ''; S.skillPending = null; S.scoreboard = null;
         S.gameState = 'playing';
         document.getElementById('lobby').style.display = 'none';
         document.getElementById('overlay').style.display = 'none';
         ui.updateRole();
-        flash(S.mode === 'infection' ? '☣️ ЗАРАЖЕНИЕ: убей всех или сбеги через ворота' : '🐾 КЛАССИКА: почини генераторы и сбеги');
+        flash(S.mode === 'classic' ? '🎓 КЛАССИКА: сбеги через ворота, убитые выбывают' : '☣️ ЗАРАЖЕНИЕ: убитые становятся фурри');
         setTimeout(() => document.getElementById('gameCanvas').focus(), 50);
     });
 
@@ -160,7 +192,7 @@ export function init() {
         let secs = 12;
         const winText = d.winner === 'survivors'
             ? '🎉 СТУДЕНТЫ СБЕЖАЛИ!'
-            : (d.mode === 'infection' ? '☣️ ВСЕ ЗАРАЖЕНЫ!' : '💀 ВСЕ ОБРАЩЕНЫ В ФУРРИ!');
+            : (d.mode === 'infection' ? '☣️ ВСЕ ЗАРАЖЕНЫ!' : '💀 ВСЕ УСТРАНЕНЫ!');
         const render = () => ov.innerHTML = `
             <div style="color:${d.winner === 'survivors' ? '#2ed573' : '#ff4757'}; font-size:40px; font-weight:bold;">${winText}</div>
             ${ui.buildScoreboardHTML(S.scoreboard)}

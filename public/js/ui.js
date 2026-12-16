@@ -1,4 +1,4 @@
-import { S, me, flash, unhookPct } from './state.js';
+import { S, me, flash, unhookPct, execNeed } from './state.js';
 import { el } from './dom.js';
 import { MAPS_META, CHAT_LIFETIME, VERSION, MODES_META } from './config.js';
 
@@ -67,8 +67,8 @@ export function updateMapSelect() {
 
 function roleLabel(p) {
     const r = typeof p === 'string' ? p : p.role;
-    const infected = typeof p === 'object' && p.infected;
-    if (infected) return '☣️ ЗАРАЖЁН';
+    const dead = typeof p === 'object' && p.eliminated;
+    if (dead) return '💀 УБИТ';
     return r === 'maniac' ? '🐺 МАНЬЯК' : r === 'furry' ? '🐾 ФУРРИ' : r === 'spectator' ? '👁️ ЗРИТЕЛЬ' : r === 'escaped' ? '🏃 СБЕЖАЛ' : '🎒 Студент';
 }
 
@@ -90,7 +90,7 @@ function updateModeBar(iAmHost) {
     }
     const hint = document.createElement('div');
     hint.style.cssText = 'width:100%; text-align:center; font-size:12px; color:#64748b; margin-top:4px;';
-    hint.textContent = (MODES_META[S.mode] || MODES_META.classic).hint + ` · Шанс само-снятия: ${unhookPct()}%`;
+    hint.textContent = (MODES_META[S.mode] || MODES_META.classic).hint + ` · Само-снятие: ${unhookPct()}% · Казнь: ${execNeed()} поваленных`;
     modeBar.appendChild(hint);
 }
 
@@ -111,7 +111,7 @@ export function updateLobby() {
         const row = document.createElement('div');
         row.className = 'player-row';
         const isMe = id === S.myId;
-        row.style.background = p.infected ? 'rgba(46,213,115,0.14)' : p.role === 'maniac' ? 'rgba(255,71,87,0.16)' : p.role === 'furry' ? 'rgba(255,165,2,0.16)' : (p.role === 'spectator' || p.role === 'escaped') ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.65)';
+        row.style.background = p.eliminated ? 'rgba(148,163,184,0.14)' : p.role === 'maniac' ? 'rgba(255,71,87,0.16)' : p.role === 'furry' ? 'rgba(255,165,2,0.16)' : (p.role === 'spectator' || p.role === 'escaped') ? 'rgba(148,163,184,0.12)' : 'rgba(30,41,59,0.65)';
         let html = `<div><span class="name" style="color:${p.color}">${p.name}${isMe ? ' (ты)' : ''}${p.isHost ? ' 👑' : ''}</span> <span class="role">${roleLabel(p)}</span></div><div>`;
         if (p.role === 'maniac') {
             html += '<div class="class-select">';
@@ -147,9 +147,10 @@ export function updateRole() {
     let label = roleLabel(p);
     if (p.role === 'maniac' && S.maniacClasses[p.maniacClass]) label += ' (' + S.maniacClasses[p.maniacClass].name + ')';
     if (p.role === 'student' && S.studentClasses[p.studentClass]) label += ' (' + S.studentClasses[p.studentClass].name + ')';
-    const modeTag = S.mode === 'infection' ? '☣️' : '🐾';
+    if ((p.role === 'maniac' || p.role === 'furry') && (p.execCharges || 0) > 0) label += ` · ☠️×${p.execCharges}`;
+    const modeTag = S.mode === 'infection' ? '☣️' : '🎓';
     el.roleDisplay.innerText = `${modeTag} ${p.name} | ${label}`;
-    el.roleDisplay.style.color = p.infected ? '#2ed573' : p.role === 'maniac' ? '#ff4757' : p.role === 'furry' ? '#ffa502' : (p.role === 'spectator' || p.role === 'escaped') ? '#94a3b8' : '#2ed573';
+    el.roleDisplay.style.color = p.eliminated ? '#94a3b8' : p.role === 'maniac' ? '#ff4757' : p.role === 'furry' ? '#ffa502' : (p.role === 'spectator' || p.role === 'escaped') ? '#94a3b8' : '#2ed573';
 }
 
 export function renderChat() {
@@ -187,7 +188,8 @@ export function renderAdminPlayers() {
                 <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('tpPlayerToMe','${id}')">🧲 Ко мне</button>
                 <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('healPlayer','${id}')">🩹 Вылечить</button>
                 <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('downPlayer','${id}')">💀 Повалить</button>
-                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('convertPlayer','${id}')">${S.mode === 'infection' ? '☣️ Заразить' : '🐾 В фурри'}</button>
+                <button style="padding:4px 8px; font-size:11px;" onclick="adminCmd('convertPlayer','${id}')">${S.mode === 'infection' ? '☣️ Заразить' : '💀 Устранить'}</button>
+                <button style="padding:4px 8px; font-size:11px; background:#7f1d1d;" onclick="adminCmd('giveExecution')">☠️ +Казнь</button>
                 <button style="padding:4px 8px; font-size:11px; background:#64748b;" onclick="adminCmd('setRoleNow','${id}','spectator')">👁️ Зритель</button>
                 <button style="padding:4px 8px; font-size:11px; background:#d97706;" onclick="adminCmd('transferHost','${id}')">👑 Хост</button>
                 ${id !== S.myId ? `<button style="padding:4px 8px; font-size:11px; background:#b91c1c;" onclick="adminCmd('kick','${id}')">🚫 Кик</button>` : ''}
@@ -203,8 +205,8 @@ export function buildScoreboardHTML(sb) {
         <th style="text-align:left; padding:4px 8px;">Игрок</th><th style="padding:4px 6px;">Роль</th>
         <th style="padding:4px 6px;">Гены</th><th style="padding:4px 6px;">Леч</th><th style="padding:4px 6px;">Снят</th>
         <th style="padding:4px 6px;">Сам-снят</th><th style="padding:4px 6px;">Побег</th><th style="padding:4px 6px;">Крюки</th>
-        ${infection ? '<th style="padding:4px 6px;">Заразил</th>' : ''}
-        <th style="padding:4px 6px;" title="Сколько раз маньяк повалил студента">Повалено</th>
+        <th style="padding:4px 6px;">Повалено</th><th style="padding:4px 6px;">☠️ Казнил</th>
+        <th style="padding:4px 6px;">${infection ? 'Заразил' : 'Устранил'}</th>
         <th style="padding:4px 6px;">QTE 🎯/💥</th><th style="padding:4px 6px;">Очки</th></tr>`;
     const body = sb.rows.map(r => {
         const s = r.stats || {};
@@ -215,13 +217,14 @@ export function buildScoreboardHTML(sb) {
             <td style="padding:5px 6px;">${s.gens || 0}</td><td style="padding:5px 6px;">${s.heals || 0}</td>
             <td style="padding:5px 6px;">${s.unhooks || 0}</td><td style="padding:5px 6px;">${s.selfUnhooks || 0}</td>
             <td style="padding:5px 6px;">${s.escapes || 0}</td><td style="padding:5px 6px;">${s.hooks || 0}</td>
-            ${infection ? `<td style="padding:5px 6px; color:#2ed573; font-weight:bold;">${s.kills || 0}</td>` : ''}
             <td style="padding:5px 6px;">${s.downs || 0}</td>
+            <td style="padding:5px 6px; color:#ff6b81; font-weight:bold;">${s.executions || 0}</td>
+            <td style="padding:5px 6px;">${s.kills || 0}</td>
             <td style="padding:5px 6px;">${s.skillGreat || 0}/${s.skillMiss || 0}</td>
             <td style="padding:5px 6px; color:#f1c40f; font-weight:bold;">${r.score}</td></tr>`;
     }).join('');
-    return `<div style="margin-top:20px; max-width:860px; width:94%; overflow-x:auto;">
-        <div style="color:#f1c40f; font-size:14px; letter-spacing:2px; margin-bottom:6px;">📊 ИТОГИ РАУНДА · ${infection ? '☣️ ЗАРАЖЕНИЕ' : '🐾 КЛАССИКА'} ${sb.mvp ? `· MVP: ${escapeHtml(sb.mvp)}` : ''}</div>
+    return `<div style="margin-top:20px; max-width:980px; width:96%; overflow-x:auto;">
+        <div style="color:#f1c40f; font-size:14px; letter-spacing:2px; margin-bottom:6px;">📊 ИТОГИ РАУНДА · ${infection ? '☣️ ЗАРАЖЕНИЕ' : '🎓 КЛАССИКА'} ${sb.mvp ? `· MVP: ${escapeHtml(sb.mvp)}` : ''}</div>
         <table style="width:100%; border-collapse:collapse; background:rgba(10,14,23,0.85); border:1px solid rgba(148,163,184,0.25); border-radius:8px; font-size:13px; text-align:center;">${head}${body}</table>
     </div>`;
 }

@@ -1,13 +1,13 @@
 import { S } from './state.js';
+import { TICK_RATE, MOVE_SEND_MS } from './config.js';
 
 const PLAYER_R = 13;
-const TICKS_PER_SEC = 30;
-const DEAD_ZONE = 22;
-const CORR_SPEED = 90;
-const IDLE_CORR_SPEED = 70;
-const SNAP_DIST = 180;
+const HARD_SNAP = 150;
+const SOFT_SNAP = 60;
+const SOFT_RATE = 40;
 
-let lastNow = 0;
+let last = 0;
+let sendAcc = 0;
 const prev = { floor: null, health: null, hiding: false, carried: false, hooked: false, role: null };
 
 function collidesClient(x, y, floor) {
@@ -34,7 +34,7 @@ function controllable(p) {
         !p.hiding && !p.carriedBy && p.hookId == null;
 }
 
-function moveAxes() {
+function axes() {
     const K = S.pressed;
     let dx = 0, dy = 0;
     if (K.has('w') || K.has('arrowup')) dy -= 1;
@@ -45,87 +45,82 @@ function moveAxes() {
 }
 
 function syncPrev(p) {
-    prev.floor = p.floor;
-    prev.health = p.healthState;
-    prev.hiding = !!p.hiding;
-    prev.carried = !!p.carriedBy;
-    prev.hooked = (p.hookId != null);
-    prev.role = p.role;
+    prev.floor = p.floor; prev.health = p.healthState;
+    prev.hiding = !!p.hiding; prev.carried = !!p.carriedBy;
+    prev.hooked = (p.hookId != null); prev.role = p.role;
 }
 
-function stateChanged(p) {
+function changed(p) {
     return prev.floor !== p.floor || prev.health !== p.healthState ||
         prev.hiding !== !!p.hiding || prev.carried !== !!p.carriedBy ||
         prev.hooked !== (p.hookId != null) || prev.role !== p.role;
 }
 
-function predictSelf(p, r, dt) {
-    if (stateChanged(p)) {
-        p.x = r.x; p.y = r.y; p.floor = r.floor;
-        syncPrev(p);
-        return;
-    }
-
-    const perTick = r.speed || p.speed || p.baseSpeed || 3;
-    const pxPerSec = perTick * TICKS_PER_SEC;
-    const { dx, dy } = moveAxes();
-    const moving = dx !== 0 || dy !== 0;
-
-    if (moving) {
-        const step = pxPerSec * dt;
-        const mx = dx * step, my = dy * step;
-        const sub = Math.max(1, Math.ceil(Math.max(Math.abs(mx), Math.abs(my)) / 6));
-        const sx = mx / sub, sy = my / sub;
-        for (let i = 0; i < sub; i++) {
-            if (!collidesClient(p.x + sx, p.y, p.floor)) p.x += sx;
-            if (!collidesClient(p.x, p.y + sy, p.floor)) p.y += sy;
-        }
-    }
-
-    const ex = r.x - p.x, ey = r.y - p.y;
-    const err = Math.hypot(ex, ey);
-
-    if (err > SNAP_DIST || r.floor !== p.floor) {
-        p.x = r.x; p.y = r.y; p.floor = r.floor;
-        syncPrev(p);
-        return;
-    }
-    if (err < 0.01) return;
-
-    const budget = (moving ? CORR_SPEED : IDLE_CORR_SPEED) * dt;
-    const allowed = moving ? Math.max(0, err - DEAD_ZONE) : err;
-    if (allowed <= 0) return;
-    const corr = Math.min(allowed, budget);
-    p.x += (ex / err) * corr;
-    p.y += (ey / err) * corr;
-}
-
 export function tick(now) {
-    if (!lastNow) { lastNow = now; return; }
-    let dt = (now - lastNow) / 1000;
-    lastNow = now;
+    if (!last) { last = now; return; }
+    let dt = (now - last) / 1000;
+    last = now;
     if (!(dt > 0)) return;
     if (dt > 0.1) dt = 0.1;
 
     if (S.gameState !== 'playing' || !S.raw) return;
 
-    const k = 1 - Math.exp(-dt * 18);
+    const kRemote = 1 - Math.exp(-dt * 20);
+    const kSelfFollow = 1 - Math.exp(-dt * 26);
     const meId = S.myId;
 
     for (const id in S.raw) {
-        const r = S.raw[id];
-        const p = S.players[id];
+        if (id === meId) continue;
+        const r = S.raw[id], p = S.players[id];
         if (!p) continue;
-
-        if (id === meId && controllable(p)) {
-            predictSelf(p, r, dt);
-            continue;
-        }
-
         const err = Math.hypot(r.x - p.x, r.y - p.y);
-        if (err > SNAP_DIST || r.floor !== p.floor) { p.x = r.x; p.y = r.y; p.floor = r.floor; }
-        else { p.x += (r.x - p.x) * k; p.y += (r.y - p.y) * k; }
-        p.angle = lerpAngle(p.angle || 0, r.angle || 0, k);
-        if (id === meId) syncPrev(p);
+        if (err > HARD_SNAP || r.floor !== p.floor) { p.x = r.x; p.y = r.y; p.floor = r.floor; }
+        else { p.x += (r.x - p.x) * kRemote; p.y += (r.y - p.y) * kRemote; }
+        p.angle = lerpAngle(p.angle || 0, r.angle || 0, kRemote);
+    }
+
+    const p = S.players[meId], r = S.raw[meId];
+    if (!p || !r) return;
+
+    if (!controllable(p)) {
+        const err = Math.hypot(r.x - p.x, r.y - p.y);
+        if (err > HARD_SNAP || r.floor !== p.floor || changed(p)) { p.x = r.x; p.y = r.y; p.floor = r.floor; }
+        else { p.x += (r.x - p.x) * kSelfFollow; p.y += (r.y - p.y) * kSelfFollow; }
+        syncPrev(p);
+        sendAcc = 0;
+        return;
+    }
+
+    if (changed(p) || r.floor !== p.floor) {
+        p.x = r.x; p.y = r.y; p.floor = r.floor;
+        syncPrev(p);
+    } else {
+        const sp = (r.speed || p.speed || p.baseSpeed || 3) * TICK_RATE;
+        const { dx, dy } = axes();
+        if (dx || dy) {
+            const step = sp * dt;
+            const mx = dx * step, my = dy * step;
+            const sub = Math.max(1, Math.ceil(Math.max(Math.abs(mx), Math.abs(my)) / 5));
+            const sx = mx / sub, sy = my / sub;
+            for (let i = 0; i < sub; i++) {
+                if (!collidesClient(p.x + sx, p.y, p.floor)) p.x += sx;
+                if (!collidesClient(p.x, p.y + sy, p.floor)) p.y += sy;
+            }
+            p.x = Math.max(PLAYER_R, Math.min(S.MAP_W - PLAYER_R, p.x));
+            p.y = Math.max(PLAYER_R, Math.min(S.MAP_H - PLAYER_R, p.y));
+        }
+        const ex = r.x - p.x, ey = r.y - p.y;
+        const err = Math.hypot(ex, ey);
+        if (err > HARD_SNAP) { p.x = r.x; p.y = r.y; p.floor = r.floor; }
+        else if (err > SOFT_SNAP) {
+            const corr = Math.min(err - SOFT_SNAP, SOFT_RATE * dt);
+            p.x += (ex / err) * corr; p.y += (ey / err) * corr;
+        }
+    }
+
+    sendAcc += dt * 1000;
+    if (sendAcc >= MOVE_SEND_MS) {
+        sendAcc = 0;
+        if (S.socket && S.socket.connected) S.socket.emit('move', { x: p.x, y: p.y, floor: p.floor, angle: p.angle || 0 });
     }
 }

@@ -22,7 +22,7 @@ function applySkill(p, gen, quality, io) {
 function slimPlayer(p) {
     return {
         id: p.id, name: p.name, color: p.color, role: p.role,
-        isBot: !!p.isBot, isHost: !!p.isHost, infected: !!p.infected,
+        isBot: !!p.isBot, isHost: !!p.isHost, eliminated: !!p.eliminated,
         x: p.x, y: p.y, floor: p.floor, angle: p.angle,
         healthState: p.healthState, hiding: !!p.hiding,
         hookId: p.hookId === undefined ? null : p.hookId,
@@ -30,6 +30,7 @@ function slimPlayer(p) {
         speed: p.speed, baseSpeed: p.baseSpeed,
         hookTimer: p.hookTimer, selfUnhookProgress: p.selfUnhookProgress || 0, selfAttempts: p.selfAttempts || 0,
         unhookProgress: p.unhookProgress || 0, recoverProgress: p.recoverProgress || 0,
+        execCharges: p.execCharges || 0, downProgress: p.downProgress || 0,
         spectateTargetId: p.spectateTargetId || null,
         maniacClass: p.maniacClass, studentClass: p.studentClass,
         checking: p.checking ? { start: p.checking.start, duration: p.checking.duration } : null
@@ -46,7 +47,7 @@ function gameTick(players, traps, state, io, endGame) {
         const p = players[id];
         if (p.offline) continue;
         ensureStats(p);
-        if (p.isBot && (p.role === 'student' || p.role === 'maniac')) botThink(p, players, state, io, now);
+        if (p.isBot && (p.role === 'student' || p.role === 'maniac' || p.role === 'furry')) botThink(p, players, state, io, now);
         if (p.abilityCooldown > 0) p.abilityCooldown -= 33;
         if (p.stairCooldown > 0) p.stairCooldown -= 33;
 
@@ -111,7 +112,7 @@ function gameTick(players, traps, state, io, endGame) {
 
         let curSpeed = p.baseSpeed;
         if (p.adminSpeed) curSpeed *= 2;
-        if (p.role === 'maniac') {
+        if (p.role === 'maniac' || p.role === 'furry') {
             if (p.wipeUntil > now) curSpeed *= 0.45;
             else if (p.carryingId) curSpeed *= 0.82;
             if (p.checking) curSpeed *= 0.35;
@@ -123,21 +124,23 @@ function gameTick(players, traps, state, io, endGame) {
         p.speed = curSpeed;
 
         const k = p.keys;
-        let dx = 0, dy = 0;
-        if (k['w'] || k['arrowup']) dy -= curSpeed;
-        if (k['s'] || k['arrowdown']) dy += curSpeed;
-        if (k['a'] || k['arrowleft']) dx -= curSpeed;
-        if (k['d'] || k['arrowright']) dx += curSpeed;
-        if (dx || dy) {
-            if (!collides(p.x + dx, p.y, p.floor, map)) p.x += dx;
-            if (!collides(p.x, p.y + dy, p.floor, map)) p.y += dy;
+        if (p.isBot) {
+            let dx = 0, dy = 0;
+            if (k['w'] || k['arrowup']) dy -= curSpeed;
+            if (k['s'] || k['arrowdown']) dy += curSpeed;
+            if (k['a'] || k['arrowleft']) dx -= curSpeed;
+            if (k['d'] || k['arrowright']) dx += curSpeed;
+            if (dx || dy) {
+                if (!collides(p.x + dx, p.y, p.floor, map)) p.x += dx;
+                if (!collides(p.x, p.y + dy, p.floor, map)) p.y += dy;
+            }
         }
 
         if (!p.isBot && p.stairCooldown <= 0 && map.stairs) {
             for (const st of map.stairs) {
                 if ((st.floor || 1) === p.floor && p.x > st.x && p.x < st.x + st.w && p.y > st.y && p.y < st.y + st.h) {
                     p.floor = st.targetFloor; p.x = st.targetX; p.y = st.targetY; p.stairCooldown = 1500;
-                    io.to(id).emit('floorChanged', { floor: p.floor });
+                    io.to(id).emit('floorChanged', { floor: p.floor, x: p.x, y: p.y });
                     break;
                 }
             }
@@ -246,10 +249,7 @@ function gameTick(players, traps, state, io, endGame) {
 
     const snap = {};
     for (const id in players) snap[id] = slimPlayer(players[id]);
-    io.volatile.emit('state', {
-        players: snap, generators: map.generators, hooks: map.hooks, traps,
-        gates: state.gates, gatesPowered: state.gatesPowered, camping, mode
-    });
+    io.volatile.emit('state', { players: snap, generators: map.generators, hooks: map.hooks, traps, gates: state.gates, gatesPowered: state.gatesPowered, camping, mode });
     checkWin(state.gameState, state, players, endGame);
 }
 
