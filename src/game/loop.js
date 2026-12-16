@@ -140,6 +140,7 @@ function gameTick(players, traps, state, io, endGame) {
             for (const st of map.stairs) {
                 if ((st.floor || 1) === p.floor && p.x > st.x && p.x < st.x + st.w && p.y > st.y && p.y < st.y + st.h) {
                     p.floor = st.targetFloor; p.x = st.targetX; p.y = st.targetY; p.stairCooldown = 1500;
+                    p.moveBudget = 0; p.lastMoveAt = 0;
                     io.to(id).emit('floorChanged', { floor: p.floor, x: p.x, y: p.y });
                     break;
                 }

@@ -64,7 +64,7 @@ function resetStudentState(p) {
     p.execCharges = 0; p.downProgress = 0;
     p.botHookCd = 0; p.botPath = null; p.botPathIdx = 0; p.botPathUntil = 0;
     p.botLastSeen = null; p.botGenPick = null; p.botGenUntil = 0;
-    p.lastMoveAt = 0;
+    p.lastMoveAt = 0; p.moveBudget = 0; p.moveRate = 0;
 }
 
 function applyManiacClass(p) {
@@ -74,7 +74,7 @@ function applyManiacClass(p) {
     p.checking = null; p.lockerCheckCd = 0;
     p.execCharges = 0; p.downProgress = 0;
     p.botHookCd = 0; p.botPath = null; p.botPathIdx = 0; p.botPathUntil = 0; p.botLastSeen = null;
-    p.lastMoveAt = 0;
+    p.lastMoveAt = 0; p.moveBudget = 0; p.moveRate = 0;
 }
 
 function firstActive(players) {
@@ -146,7 +146,7 @@ function assignSpawns(players, map) {
     if (!spawns.length) return;
     const pick = () => spawns[Math.floor(Math.random() * spawns.length)];
     const maniac = Object.values(players).find(p => p.role === 'maniac' && !p.offline);
-    if (maniac) { const s = pick(); maniac.x = s.x; maniac.y = s.y; maniac.floor = s.floor || 1; maniac.lastMoveAt = 0; }
+    if (maniac) { const s = pick(); maniac.x = s.x; maniac.y = s.y; maniac.floor = s.floor || 1; maniac.lastMoveAt = 0; maniac.moveBudget = 0; }
     for (const p of Object.values(players)) {
         if (p === maniac) continue;
         let best = null, bestD = -1;
@@ -157,7 +157,8 @@ function assignSpawns(players, map) {
             if (d > bestD) { bestD = d; best = s; }
         }
         if (!best) best = pick();
-        p.x = best.x; p.y = best.y; p.floor = best.floor || 1; p.lastMoveAt = 0;
+        p.x = best.x; p.y = best.y; p.floor = best.floor || 1;
+        p.lastMoveAt = 0; p.moveBudget = 0;
     }
 }
 

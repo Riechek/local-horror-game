@@ -72,8 +72,7 @@ function setupSocketHandlers(io, players, traps, state) {
                 color: colors[Object.keys(players).length % colors.length],
                 keys: {}, alive: true, offline: false, hiding: false, hidingIn: null,
                 maniacClass: 'furry', studentClass: 'botan', abilityCooldown: 0, spectateTargetId: null,
-                execCharges: 0, downProgress: 0,
-                lastMoveAt: 0, moveBudget: 0, moveRate: 0
+                execCharges: 0, downProgress: 0, lastMoveAt: 0, moveBudget: 0, moveRate: 0
             };
             ensureStats(players[socket.id]);
             if (isSpectator) { players[socket.id].spectateTargetId = activeId(); socket.emit('spectateInfo', {}); }
@@ -107,23 +106,20 @@ function setupSocketHandlers(io, players, traps, state) {
 
             const map = state.currentMap;
             const perSec = (p.speed || 3) * C.TICK_RATE;
-            const cap = perSec * BUDGET_CAP_SEC;
-            p.moveBudget = Math.min(cap, (p.moveBudget || 0) + perSec * dt * C.MOVE_TOLERANCE);
+            p.moveBudget = Math.min(perSec * BUDGET_CAP_SEC, (p.moveBudget || 0) + perSec * dt * C.MOVE_TOLERANCE);
 
             let tx = Math.max(C.PLAYER_R, Math.min(map.w - C.PLAYER_R, d.x));
             let ty = Math.max(C.PLAYER_R, Math.min(map.h - C.PLAYER_R, d.y));
-            let vx = tx - p.x, vy = ty - p.y;
-            let want = Math.hypot(vx, vy);
+            let want = Math.hypot(tx - p.x, ty - p.y);
             if (want > p.moveBudget && want > 0) {
                 const k = p.moveBudget / want;
-                tx = p.x + vx * k; ty = p.y + vy * k;
+                tx = p.x + (tx - p.x) * k; ty = p.y + (ty - p.y) * k;
                 want = p.moveBudget;
             }
             if (want < 0.001) {
                 if (typeof d.angle === 'number' && isFinite(d.angle)) p.angle = d.angle;
                 return;
             }
-
             let res = segmentEnd(map, p.x, p.y, tx, ty, p.floor);
             if (!res.ok) {
                 const rx = segmentEnd(map, p.x, p.y, tx, p.y, p.floor);
@@ -133,7 +129,6 @@ function setupSocketHandlers(io, players, traps, state) {
                 if (dxr >= dyr && dxr > 0.001) res = { x: rx.x, y: p.y, ok: true };
                 else if (dyr > 0.001) res = { x: p.x, y: ry.y, ok: true };
             }
-
             const moved = Math.hypot(res.x - p.x, res.y - p.y);
             p.x = res.x; p.y = res.y;
             p.moveBudget = Math.max(0, p.moveBudget - moved);

@@ -99,11 +99,7 @@ export function init() {
     });
     s.on('executionNoTarget', () => flash('⚠️ Рядом нет лежачей жертвы для казни'));
 
-    s.on('playerEliminated', d => {
-        S.camera.shake = 16;
-        flash(`💀 ${d.name} убит и выбыл в наблюдатели!`);
-        ui.updateLobby();
-    });
+    s.on('playerEliminated', d => { S.camera.shake = 16; flash(`💀 ${d.name} убит и выбыл в наблюдатели!`); ui.updateLobby(); });
     s.on('converted', d => {
         S.camera.shake = 14;
         flash(`☣️ ${d.name} заражён — теперь фурри и охотится!`);
